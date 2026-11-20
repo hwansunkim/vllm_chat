@@ -472,7 +472,7 @@ class TargetDurationTests(unittest.TestCase):
         return llm
 
     def _run(self, *, time_mode="fixed", time_per_wave=30, target=None,
-             max_waves=20, elapsed_init=0, category="normal_scene"):
+             max_waves=20, elapsed_init=0, category="normal_scene", end=None):
         from ABM.agent import Agent
         from ABM.simulation import Simulation
 
@@ -490,9 +490,76 @@ class TargetDurationTests(unittest.TestCase):
             emitted = []
             sim._emit = lambda t, d: emitted.append((t, d))
             sim.run("a", max_waves=max_waves, step_delay=0.0,
-                    target_duration_minutes=target)
-            end = [d for t, d in emitted if t == "simulation_end"][-1]
-            return sim, end
+                    target_duration_minutes=target, end_elapsed_minutes=end)
+            end_ev = [d for t, d in emitted if t == "simulation_end"][-1]
+            return sim, end_ev
+
+    # ── 종료 시각(end_elapsed_minutes, 시작부터의 절대 경과분) ──────────────────
+
+    def test_end_time_stops_exactly_at_the_end_in_variable_mode(self):
+        # 식사 장면(5~10분)이 이어져도 마지막 점프가 종료 시각에서 잘려 정확히 그 분에 끝난다.
+        sim, end = self._run(time_mode="variable", end=23, max_waves=50, category="meal_or_brief")
+        self.assertEqual(end["end_reason"], "target_duration")
+        self.assertEqual(sim._elapsed_minutes, 23)
+
+    def test_end_time_is_absolute_across_resume(self):
+        # 재개(누적 500분)에서도 같은 절대 시각(530분)에 끝난다 — 목표 기간처럼 새 예산을 받지 않는다.
+        sim, end = self._run(time_mode="variable", end=530, max_waves=50,
+                             category="meal_or_brief", elapsed_init=500)
+        self.assertEqual(end["end_reason"], "target_duration")
+        self.assertEqual(sim._elapsed_minutes, 530)
+
+    def test_end_time_already_passed_runs_no_wave(self):
+        sim, end = self._run(time_mode="variable", end=400, max_waves=50, elapsed_init=500)
+        self.assertEqual(sim.completed_waves, 0)
+        self.assertEqual(sim._elapsed_minutes, 500)
+        self.assertEqual(end["end_reason"], "target_duration")
+
+    def test_end_time_and_target_duration_whichever_comes_first(self):
+        sim, _ = self._run(time_per_wave=30, target=60, end=600, max_waves=50)
+        self.assertEqual(sim.completed_waves, 2)                 # 목표 60분이 먼저
+        sim, _ = self._run(time_per_wave=30, target=600, end=90, max_waves=50)
+        self.assertEqual(sim.completed_waves, 3)                 # 종료 시각 90분이 먼저
+
+    def test_fixed_mode_end_time_never_overshoots(self):
+        # fixed 는 wave 길이를 자를 수 없으니 종료 시각을 넘지 않는 마지막 wave 경계에서 멈춘다(Codex P1).
+        sim, end = self._run(time_per_wave=30, end=23, max_waves=50)
+        self.assertEqual((sim.completed_waves, sim._current_elapsed_minutes(sim.completed_waves)), (0, 0))
+        self.assertEqual(end["end_reason"], "target_duration")
+        sim, _ = self._run(time_per_wave=30, end=95, max_waves=50)
+        self.assertEqual((sim.completed_waves, sim._current_elapsed_minutes(sim.completed_waves)), (3, 90))
+        sim, _ = self._run(time_per_wave=30, end=90, max_waves=50)          # 경계와 같으면 그 경계까지
+        self.assertEqual(sim.completed_waves, 3)
+        sim, _ = self._run(time_per_wave=30, end=575, max_waves=50, elapsed_init=500)   # 재개 baseline
+        self.assertEqual(sim._current_elapsed_minutes(sim.completed_waves), 560)
+
+    def test_end_time_ignored_when_time_concept_disabled(self):
+        sim, end = self._run(time_per_wave=0, end=10, max_waves=3)
+        self.assertEqual(sim.completed_waves, 3)
+        self.assertEqual(end["end_reason"], "max_waves")
+
+    def test_schema_end_clock_converts_to_elapsed_minutes(self):
+        from pydantic import ValidationError
+        from backend.api.simulation.schemas import SimStartConfig
+        base = {"agents": [], "background": "", "start_agent": "a", "sim_start_time": "05:50"}
+        cfg = SimStartConfig(**base, sim_end_day=7, sim_end_time="24:00")
+        self.assertEqual(cfg.end_elapsed_minutes(), 6 * 1440 + 1440 - 350)    # 9730 = 8일차 0시
+        self.assertEqual(SimStartConfig(**base, sim_end_day=1, sim_end_time="6:00").sim_end_time, "06:00")
+        self.assertIsNone(SimStartConfig(**base).end_elapsed_minutes())
+        for bad in ({"sim_end_day": 7}, {"sim_end_time": "10:00"},           # 짝이 없음
+                    {"sim_end_day": 7, "sim_end_time": "24:30"},
+                    {"sim_end_day": 7, "sim_end_time": "7시"},
+                    {"sim_end_day": 1, "sim_end_time": "05:50"}):            # 시작보다 뒤가 아님
+            with self.subTest(bad=bad), self.assertRaises(ValidationError):
+                SimStartConfig(**base, **bad)
+
+    def test_cli_end_at_parsing(self):
+        from ABM.cli import ConfigError, _parse_end_at
+        self.assertEqual(_parse_end_at("7일차 24:00"), (7, "24:00"))
+        self.assertEqual(_parse_end_at("7 9:30"), (7, "9:30"))
+        self.assertEqual(_parse_end_at("none"), (None, None))
+        with self.assertRaises(ConfigError):
+            _parse_end_at("7일차")
 
     def test_fixed_mode_stops_when_target_reached(self):
         # tpw=30, target=60 → wave 0,1 실행 후 (1+1)*30 = 60 도달
@@ -18107,6 +18174,54 @@ class CommunicationChannelTests(unittest.TestCase):
         door_edges = [e for e in sim.edges if e.get("door")]
         self.assertEqual([(e["source"], e["target"]) for e in door_edges], [("a", "b")])
         self.assertIn("door_delivery", __import__("ABM.simulation.core", fromlist=["x"])._PERSIST_EVENTS)
+
+    def test_broadcast_from_a_room_alone_reaches_awake_people_through_the_door(self):
+        """혼자 있는 방에서 all 로 외친 말은 문 너머 깨어 있는 사람에게 간다(case2 2177b753 W961~989)."""
+        script = {"a": [{"content": "엄마!! 아빠!! 나 여기 있어!!", "target": ["all"]}, {}],
+                  "b": [{}], "c": [{}], "d": [{}]}
+        locs = {"a": "안방", "b": "거실", "c": "거실", "d": "누나방"}
+        with tempfile.TemporaryDirectory() as tmp:
+            sim, ev = self._sim(tmp, script, locs)
+            sim._agent_status["c"] = {"state": "sleep", "until_elapsed": 999}
+            turns = self._run(sim, waves=2, start="a")
+        got = self._inc(turns, "b", 1)
+        self.assertEqual([(m["speaker"], m["content"]) for m in got],
+                         [("a (방문 너머로)", "엄마!! 아빠!! 나 여기 있어!!")])
+        self.assertEqual(self._inc(turns, "c", 1), [])            # 방송은 잠든 사람을 깨우지 않는다
+        self.assertEqual(self._inc(turns, "d", 1), [])            # 누나방은 안방과 안 붙음
+        self.assertEqual([(d["speaker"], d["target"]) for t, d in ev if t == "door_delivery"], [("a", "b")])
+        self.assertEqual([(e["source"], e["target"]) for e in sim.edges if e.get("door")], [("a", "b")])
+
+    def test_spatial_broadcast_through_door_skips_sleepers_even_as_overheard(self):
+        """spatial 이어도 all 방송은 문 너머 방의 잠든 사람에게 엿듣기 보류분으로 쌓이지 않는다(Codex P2)."""
+        script = {"a": [{"content": "hello", "target": ["all"]}, {}], "b": [{}], "c": [{}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            sim, _ = self._sim(tmp, script, {"a": "안방", "b": "거실", "c": "거실"}, perception_mode="spatial")
+            sim._agent_status["c"] = {"state": "sleep", "until_elapsed": 999}
+            turns = self._run(sim, waves=2, start="a")
+        self.assertEqual([m["content"] for m in self._inc(turns, "b", 1)], ["hello"])
+        self.assertFalse(sim._agent_status["c"].get("held_incoming"))
+        self.assertEqual(self._inc(turns, "c", 1), [])
+
+    def test_broadcast_with_company_stays_in_the_room(self):
+        """같은 방에 누가 있으면 all 은 그 방 한정이다 — 거실 대화가 옆방으로 새지 않는다."""
+        script = {"a": [{"content": "밥 먹자", "target": ["all"]}, {}], "x": [{}], "b": [{}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            sim, ev = self._sim(tmp, script, {"a": "거실", "x": "거실", "b": "안방"})
+            turns = self._run(sim, waves=2, start="a")
+        self.assertTrue(any(m.get("content") == "밥 먹자" for m in self._inc(turns, "x", 1)))
+        self.assertFalse(any(m.get("content") == "밥 먹자" for m in self._inc(turns, "b", 1)))
+        self.assertFalse([t for t, _ in ev if t == "door_delivery"])
+
+    def test_broadcast_alone_not_through_doors_when_toggle_off_or_from_exterior(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            off, _ = self._sim(tmp, {"a": [{}], "b": [{}]}, {"a": "안방", "b": "거실"}, doors=False)
+            self.assertEqual(off._resolve_door_targets(["all"], "a"), [])
+            on, _ = self._sim(tmp, {"a": [{}], "b": [{}]}, {"a": "마당", "b": "거실"})
+            self.assertEqual(on._resolve_door_targets(["all"], "a"), [])
+            on2, _ = self._sim(tmp, {"a": [{}], "b": [{}]}, {"a": "안방", "b": "거실"})
+            self.assertEqual(on2._resolve_door_targets(["ALL"], "a"), ["b"])
+            self.assertEqual(on2._resolve_door_targets(["all", "b"], "a"), ["b"])   # 중복 없음
 
     def test_toggle_off_keeps_same_room_only(self):
         script = {"a": [{"content": "일어나!", "target": ["b"]}, {}], "b": [{}]}

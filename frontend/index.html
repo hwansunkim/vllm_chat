@@ -295,6 +295,16 @@
           </div>
           <div class="sim-server-hint" id="sim-target-duration-hint"></div>
           <div class="sim-option-row">
+            <label>종료 시각 <span class="sim-opt-note">(시뮬레이션 내 시각)</span><span class="sim-help" aria-hidden="true" data-tooltip="시뮬레이션 시계가 이 시각을 넘지 않고 종료됩니다. 가변 시간 모드는 정확히 그 순간, 고정 시간 모드는 그 시각을 넘지 않는 마지막 wave 경계에서 끝납니다. 시작일이 1일차이고, 24:00은 그날 자정(다음 날 0시)입니다. 재개해도 같은 시각에 끝납니다. 목표 기간과 함께 쓰면 먼저 도달하는 쪽에서 종료됩니다. 비워두면 사용하지 않습니다.">?</span></label>
+            <div class="sim-duration-row">
+              <input type="number" id="sim-end-day" class="sim-duration-value" min="1" step="1" placeholder="미사용"/>
+              <span class="sim-end-day-unit">일차</span>
+              <input type="text" id="sim-end-time" class="sim-end-time" inputmode="numeric"
+                     placeholder="HH:MM" maxlength="5"/>
+            </div>
+          </div>
+          <div class="sim-server-hint" id="sim-end-time-hint"></div>
+          <div class="sim-option-row">
             <label>LLM 서버<span class="sim-help" aria-hidden="true" data-tooltip="이 시뮬레이션의 추론 요청을 처리할 vLLM 서버. '기본 서버'를 고르면 전역 설정에서 선택된 서버를 사용합니다.">?</span></label>
             <select id="sim-server-select"><option value="">기본 서버</option></select>
           </div>

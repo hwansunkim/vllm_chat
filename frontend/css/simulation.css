@@ -533,6 +533,11 @@
 }
 /* 목표 기간 힌트는 서버 힌트와 달리 여러 줄로 늘어날 수 있다 (예상 wave 수 경고 포함) */
 #sim-target-duration-hint { white-space: normal; }
+.sim-end-day-unit { align-self: center; font-size: 0.85em; color: #64748b; }
+.sim-end-time { width: 5.5em; }
+#sim-end-time-hint { white-space: normal; }
+#sim-end-time-hint.sim-hint-warn { color: #b45309; }
+#sim-end-time-hint.sim-hint-off  { color: #94a3b8; font-style: italic; }
 #sim-target-duration-hint.sim-hint-warn { color: #b45309; }
 #sim-target-duration-hint.sim-hint-off  { color: #94a3b8; font-style: italic; }
 .sim-opt-note { color: #cbd5e1; font-size: 11px; }

@@ -93,10 +93,12 @@ class _RunnerMixin:
         starvation_waves:  int         = 3,
         target_duration_minutes: int | None = None,
         timed_events_state: list | None = None,
+        end_elapsed_minutes: int | None = None,
     ):
         """Wave-based BFS + 시나리오 이벤트 실행.
 
-        종료 조건: ``max_waves`` 도달 · ``target_duration_minutes`` 도달 · 활성
+        종료 조건: ``max_waves`` 도달 · ``target_duration_minutes`` 도달 ·
+        ``end_elapsed_minutes``(시뮬레이션 시작부터의 **절대** 경과분 = 종료 시각) 도달 · 활성
         에이전트 없음(``no_agents``) · 외부 중지(``stopped``) · **진행 불가**
         (``no_progress`` — 연속으로 성공한 발화가 하나도 없어 사실상 고장난 실행).
 
@@ -213,13 +215,33 @@ class _RunnerMixin:
         # `_elapsed_minutes`는 두 모드 모두 '이전 run들의 누적'이므로 이게 곧
         # 이번 run 시작 시점의 총 경과다(fixed는 wave 0 = 아직 0분 진행).
         elapsed_baseline = self._elapsed_minutes
+        # 종료 시각(절대)은 이번 run 기준 남은 분으로 바꿔 목표 기간과 같은 경로로 처리한다 — 둘 다 있으면
+        # 먼저 오는 쪽. variable 모드는 같은 마감이 시간 점프 클램프(_target_deadline_elapsed)에도 걸려 그 시각에서 정확히
+        # 끝난다(fixed 모드는 아래 사전 검사로 넘지 않는 마지막 wave 경계에서 끝난다).
+        # 이미 그 시각을 지났으면 wave 를 하나도 돌리지 않는다.
+        end_reason_preset = "max_waves"
+        # fixed 모드는 wave 길이가 고정이라 마지막 wave 를 자를 수 없다 — 종료 시각을 **넘지 않는** 마지막
+        # wave 경계에서 멈춘다(아래 루프 시작의 사전 검사, Codex 리뷰 2026-11-20 P1).
+        fixed_end_deadline = (
+            int(end_elapsed_minutes)
+            if end_elapsed_minutes is not None and time_enabled and self._time_mode == "fixed"
+            else None
+        )
+        if end_elapsed_minutes is not None and time_enabled:
+            remaining = int(end_elapsed_minutes) - elapsed_baseline
+            if remaining <= 0:
+                logger.info(f"종료 시각(경과 {end_elapsed_minutes}분)을 이미 지났습니다 — 실행하지 않습니다.")
+                max_waves = 0
+                end_reason_preset = "target_duration"
+            else:
+                target_minutes = min(target_minutes, remaining) if target_minutes > 0 else remaining
         # _clamp_time_jump가 다른 캡들과 함께 min()으로 참조할 수 있도록 절대
         # 경과분(마감 시각)으로 저장해둔다 — target_minutes(상대값)는 이 함수
         # 지역 변수라 그 밖에서 못 본다.
         self._target_deadline_elapsed = (
             elapsed_baseline + target_minutes if target_minutes > 0 else None
         )
-        end_reason = "max_waves"
+        end_reason = end_reason_preset
 
         # 이번 run() 호출 전체가 재사용하는 스레드풀. 예전엔 wave마다
         # `with ThreadPoolExecutor(...) as executor:`로 새로 만들어 매번 새 OS
@@ -240,6 +262,12 @@ class _RunnerMixin:
             disp_wave = self._wave_base + run_wave
             if self._stop_event.is_set():
                 end_reason = "stopped"
+                break
+            if (fixed_end_deadline is not None
+                    and self._current_elapsed_minutes(run_wave + 1) > fixed_end_deadline):
+                logger.info(f"[W{disp_wave}] 이번 wave 가 종료 시각(경과 {fixed_end_deadline}분)을 넘으므로 "
+                            f"그 전 wave 경계에서 정상 종료")
+                end_reason = "target_duration"
                 break
 
             # 이번 wave **시작 시점**의 실제 경과 분(벽시계). variable 모드는
@@ -1757,9 +1785,15 @@ class _RunnerMixin:
                 "location":        target_loc,
             })
         if spatial:
+            # all 방송(혼자 있는 방의 외침)은 수면·개인 용무 중인 사람에게 엿듣기로도 가지 않는다 — 방송 정책과
+            # 같다(Codex 리뷰 2026-11-20 P2). 직접 지목 대화의 문 너머 엿듣기는 그대로다.
+            broadcast = any(str(t).strip().lower() == "all" for t in result.get("targets") or [])
+            now = self._current_elapsed_minutes(self.completed_waves)
             for target_key in door:
                 for k in sorted(self.active_agents):
                     if k in hearers or not self._same_room(k, target_key):
+                        continue
+                    if broadcast and self._agent_unavailable(k, now):
                         continue
                     hearers.add(k)
                     routed.setdefault(k, []).append({

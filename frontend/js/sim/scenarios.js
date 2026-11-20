@@ -3,7 +3,7 @@
 
 import { sim, _expandedAgents, DEFAULT_TIME_CATEGORIES, DEFAULT_IDLE_MINUTES_SCHEDULE, DEFAULT_START_WEEKDAY, normalizeWeekday,
          DEFAULT_TEMPERATURE, normalizeTemperature, normalizeAgentTemperature,
-         normalizeTargetDuration, buildInfectionModel, normalizeRelationships,
+         normalizeTargetDuration, normalizeEndClock, buildInfectionModel, normalizeRelationships,
          DEFAULT_STATE_CATEGORIES, DEFAULT_ZONE_TRAVEL_MIN_MINUTES,
          DEFAULT_ZONE_TRAVEL_MAX_MINUTES } from './state.js';
 // 저장·파일 내보내기·실행(/start)이 같은 직렬화기를 쓴다 — 필드 목록은 ./config.js 한 곳에만 있다.
@@ -115,6 +115,8 @@ export function newScenario() {
   sim.start_agent         = '';
   sim.max_waves           = 10;
   sim.target_duration_minutes = null;
+  sim.sim_end_day         = null;
+  sim.sim_end_time        = null;
   sim.step_delay          = 1.0;
   sim.token_limit         = 8192;
   sim.llm_max_tokens      = 16384;
@@ -205,6 +207,8 @@ export function applyScenario(s) {
   sim.max_waves    = cfg.max_waves    || 10;
   // 구버전 시나리오에는 필드가 없다 — normalizeTargetDuration()이 null(= 미사용)로 폴백한다.
   sim.target_duration_minutes = normalizeTargetDuration(cfg.target_duration_minutes);
+  // 종료 시각 — 구버전 시나리오에는 없다(= 미사용).
+  ({ day: sim.sim_end_day, time: sim.sim_end_time } = normalizeEndClock(cfg.sim_end_day, cfg.sim_end_time));
   sim.step_delay   = cfg.step_delay   || 1.0;
   // Migrate legacy memory_limit (message count) to token_limit.
   // Old default was 20 messages; ~400 tokens/message is a reasonable estimate.

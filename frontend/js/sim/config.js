@@ -21,7 +21,7 @@
 //     — '' 시각은 엔진의 split(':')에서 깨지고, '' server_id 는 "기본 서버"(null)의 뜻이다.
 
 import { sim, DEFAULT_TIME_CATEGORIES, DEFAULT_IDLE_MINUTES_SCHEDULE, normalizeWeekday,
-         normalizeTemperature, normalizeTargetDuration, buildInfectionModel,
+         normalizeTemperature, normalizeTargetDuration, normalizeEndClock, buildInfectionModel,
          normalizeRelationships, DEFAULT_STATE_CATEGORIES,
          DEFAULT_ZONE_TRAVEL_MIN_MINUTES, DEFAULT_ZONE_TRAVEL_MAX_MINUTES } from './state.js';
 
@@ -41,6 +41,9 @@ export function buildSimConfig(s = sim) {
     max_waves:              s.max_waves,
     // 목표 기간(분). "사용 안 함"은 반드시 null — 0/음수는 백엔드가 422로 거부한다.
     target_duration_minutes: normalizeTargetDuration(s.target_duration_minutes),
+    // 종료 시각 "N일차 HH:MM". 짝이 안 맞거나 잘못되면 둘 다 null(= 미사용) — 백엔드는 한쪽만 오면 422.
+    sim_end_day:            normalizeEndClock(s.sim_end_day, s.sim_end_time).day,
+    sim_end_time:           normalizeEndClock(s.sim_end_day, s.sim_end_time).time,
     step_delay:             s.step_delay,
     token_limit:            s.token_limit,
     llm_max_tokens:         s.llm_max_tokens,

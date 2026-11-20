@@ -169,9 +169,15 @@ class _TargetsMixin:
         self, targets: list[str], speaker_key: str, exclude: set[str] | list[str] = (),
     ) -> list[str]:
         """원본 targets 의 **직접 타깃**(`<key>`/alias/`stranger_N`) 중 1차 해석(`exclude`)에 없고 문 너머에
-        있는 사람. `"all"` 은 대상이 아니다(방송은 같은 방 한정 그대로). 인지 규칙은 1차와 같다 — 실명으로 낯선
-        이를 부르면 폐기, `stranger_N` 은 화자의 사전으로 해석하고 성공하면 서로를 알게 된다(말을 주고받았다).
-        수면·개인 용무 중인 사람도 직접 타깃이면 전달된다(같은 방 직접 지목과 같은 규칙 — 깨운다)."""
+        있는 사람. 인지 규칙은 1차와 같다 — 실명으로 낯선 이를 부르면 폐기, `stranger_N` 은 화자의 사전으로
+        해석하고 성공하면 서로를 알게 된다(말을 주고받았다). 수면·개인 용무 중인 사람도 직접 타깃이면
+        전달된다(같은 방 직접 지목과 같은 규칙 — 깨운다).
+
+        `"all"` 은 화자가 **방에 혼자 있을 때만** 문 너머 사람 전원에게 간다(외침). 같은 방에 누가 있으면 방송은
+        같은 방 한정 그대로다 — 거실의 일상 대화가 옆방으로 새지 않게. 방송 정책대로 수면·개인 용무 중인
+        사람은 빠지고, 낯선 이도 들을 수 있다(누구를 부른 게 아니라 들린 것). 사례: case2 `2177b753` W961~989,
+        격리 중 혼자 안방에 있던 짱구가 "엄마!! 아빠!! 누나!!"를 `all` 로 9번 외쳤지만 아무도 듣지 못해, 가족이
+        반응이 없다며 안방에 들어갔다가 감염됐다."""
         if not getattr(self, "_talk_through_doors", False):
             return []
         now = self._current_elapsed_minutes(self.completed_waves)
@@ -196,6 +202,15 @@ class _TargetsMixin:
             if via_stranger:
                 self._learn_each_other(speaker_key, key)
             out.append(key)
+        if any(str(t).strip().lower() == "all" for t in targets or []):
+            others = [k for k in self.active_agents if k != speaker_key]
+            if not any(self._same_room(speaker_key, k) for k in others):
+                out.extend(
+                    k for k in sorted(others)
+                    if k not in exclude and k not in out
+                    and not self._agent_unavailable(k, now)
+                    and self._door_reachable(speaker_key, k, now)
+                )
         return out
 
     def _learn_each_other(self, a: str, b: str) -> None:

@@ -465,6 +465,11 @@ class SimStartConfig(BaseModel):
     # 쪽에서 정상 종료. 시간 개념이 비활성(time_mode="fixed" AND time_per_wave=0)이면
     # 이 값은 조용히 무시된다.
     target_duration_minutes: int | None      = Field(default=None, ge=1)
+    # 종료 시각 — "N일차 HH:MM"(시작일 = 1일차, 24:00 허용 = 다음 날 0시). 둘 다 넣거나 둘 다 비운다.
+    # 시뮬레이션 시작부터의 **절대** 시각이라 재개해도 같은 순간에 끝난다(엔진 `end_elapsed_minutes`).
+    # 목표 기간과 함께 주면 먼저 도달하는 쪽에서 끝나고, max_waves 는 안전장치로 남는다.
+    sim_end_day:            int | None       = Field(default=None, ge=1)
+    sim_end_time:           str | None       = None
     server_id:              str | None       = None  # None = DB default 서버, 미설정 시 env 폴백
     # 시뮬레이션 전체 기본 샘플링 온도. AgentConfig.temperature 로 에이전트별 오버라이드 가능.
     temperature:            float            = Field(default=0.7, ge=0.0, le=2.0)
@@ -491,6 +496,36 @@ class SimStartConfig(BaseModel):
         # 엔진도 max(1, …)로 막지만, 저장된 옛 값(0 등)으로 로드가 실패하지 않도록
         # 거부 대신 clamp 한다.
         return max(1, int(v))
+
+    @field_validator("sim_end_time")
+    @classmethod
+    def _valid_end_time(cls, v):
+        if v in (None, ""):
+            return None
+        v = str(v).strip()
+        try:
+            h, m = (int(x) for x in v.split(":"))
+        except ValueError:
+            raise ValueError("sim_end_time must be HH:MM")
+        if not (0 <= h <= 24 and 0 <= m < 60) or (h == 24 and m):
+            raise ValueError("sim_end_time must be between 00:00 and 24:00")
+        return f"{h:02d}:{m:02d}"
+
+    @model_validator(mode="after")
+    def _end_clock_pair(self):
+        if (self.sim_end_day is None) != (self.sim_end_time is None):
+            raise ValueError("sim_end_day and sim_end_time must be set together")
+        if self.sim_end_day is not None and (self.end_elapsed_minutes() or 0) <= 0:
+            raise ValueError("sim end must be after sim start")
+        return self
+
+    def end_elapsed_minutes(self) -> int | None:
+        """종료 시각을 시작부터의 경과분으로. 미설정이면 None."""
+        if self.sim_end_day is None or self.sim_end_time is None:
+            return None
+        sh, sm = (int(x) for x in (self.sim_start_time or "00:00").split(":"))
+        eh, em = (int(x) for x in self.sim_end_time.split(":"))
+        return (self.sim_end_day - 1) * 1440 + eh * 60 + em - (sh * 60 + sm)
 
     @field_validator("time_categories")
     @classmethod

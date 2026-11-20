@@ -126,6 +126,28 @@ export function minutesToDurationParts(minutes) {
   return { value: approxDays, unit: 'day', exact: false };
 }
 
+// ── 종료 시각 (백엔드 SimStartConfig 의 sim_end_day / sim_end_time) ──
+// "N일차 HH:MM"(시작일 = 1일차, 24:00 = 다음 날 0시). 둘 다 있거나 둘 다 null 이어야 한다 — 하나만 있으면
+// 백엔드가 422 로 거부하므로 여기서 짝을 맞춘다(하나라도 잘못되면 둘 다 null = 미사용).
+export function normalizeEndClock(day, time) {
+  const d = parseInt(day);
+  const t = String(time ?? '').trim();
+  const m = /^(\d{1,2}):(\d{2})$/.exec(t);
+  if (!Number.isFinite(d) || d < 1 || !m) return { day: null, time: null };
+  const h = +m[1], mi = +m[2];
+  if (h > 24 || mi > 59 || (h === 24 && mi > 0)) return { day: null, time: null };
+  return { day: d, time: `${String(h).padStart(2, '0')}:${m[2]}` };
+}
+
+/** 종료 시각 → 시작부터의 경과분(엔진 end_elapsed_minutes 와 같은 식). 미설정이면 null. */
+export function endClockElapsedMinutes(day, time, startTime) {
+  const e = normalizeEndClock(day, time);
+  if (e.day === null) return null;
+  const [sh, sm] = String(startTime || '09:00').split(':').map(Number);
+  const [eh, em] = e.time.split(':').map(Number);
+  return (e.day - 1) * 1440 + eh * 60 + em - ((sh || 0) * 60 + (sm || 0));
+}
+
 /** (숫자, 단위) → 분. 빈 값/0 이하는 null(= 미사용). */
 export function durationPartsToMinutes(value, unitId) {
   const raw = typeof value === 'number' ? value : String(value ?? '').trim();
@@ -375,6 +397,8 @@ export const sim = {
   start_agent:  '',
   max_waves:    10,            // 이번 실행의 wave 상한 (안전장치). 목표 기간과 함께 쓰면 먼저 도달하는 쪽에서 종료
   target_duration_minutes: null, // 목표 기간(분). null = 미사용. 이번 실행 기준 예산(max_waves와 동일한 성격)
+  sim_end_day:  null,          // 종료 시각 — N일차(시작일 = 1). null = 미사용. sim_end_time 과 짝
+  sim_end_time: null,          // 종료 시각 — 'HH:MM'(24:00 허용)
   step_delay:   1.0,
   token_limit:    8192,
   llm_max_tokens: 16384,

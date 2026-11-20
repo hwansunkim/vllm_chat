@@ -12,7 +12,8 @@ import { renderScenarioEvents } from './events.js';
 import { invalidateServerList } from './server-list.js';
 import { applySectionState, updateSectionBadges } from './sections.js';
 import { autoGrowAll } from './textareas.js';
-import { renderTargetDuration, readTargetDuration, initTargetDurationUI } from './target-duration.js';
+import { renderTargetDuration, readTargetDuration, initTargetDurationUI,
+         renderEndClock, readEndClock, initEndClockUI } from './target-duration.js';
 import { updateVariableTimeUI, renderTimeCategories, readTimeCategories,
          readIdleSchedule, addTimeCategory, initTimeModeToggle,
          normalizeTimeEstimationMode, updateTimeEstimationModeUI,
@@ -30,7 +31,7 @@ import { renderLocationGraph, readLocationGraph, addLocationNode,
 import { renderContractPreview, readOutputFormatOverride } from './contract-preview.js';
 
 // 기존 사용처(index.js 등)가 계속 './settings/page.js' 하나만 import 하도록 재수출한다.
-export { initTargetDurationUI, initTimeModeToggle,
+export { initTargetDurationUI, initEndClockUI, initTimeModeToggle,
          initTimeEstimationModeToggle, initPerceptionModeToggle,
          initMemoryTimeAnchorToggle,
          addTimeCategory, addSymptomStage, addLocationNode,
@@ -59,6 +60,7 @@ export function renderSettingsPage() {
     updateVariableTimeUI(timeModeEl.value);
   }
   renderTargetDuration();
+  renderEndClock();
   const timeEstEl = document.getElementById('sim-time-estimation-mode');
   if (timeEstEl) {
     timeEstEl.value = normalizeTimeEstimationMode(sim.time_estimation_mode);
@@ -124,6 +126,7 @@ export function readConfigFromUI() {
   sim.start_agent            = document.getElementById('sim-start-agent').value;
   sim.max_waves              = parseInt(document.getElementById('sim-max-waves').value)    || 10;
   sim.target_duration_minutes = readTargetDuration();
+  ({ day: sim.sim_end_day, time: sim.sim_end_time } = readEndClock());
   sim.step_delay             = parseFloat(document.getElementById('sim-step-delay').value) || 1.0;
   sim.token_limit            = parseInt(document.getElementById('sim-token-limit').value)     || 8192;
   sim.llm_max_tokens         = parseInt(document.getElementById('sim-llm-max-tokens').value) || 16384;

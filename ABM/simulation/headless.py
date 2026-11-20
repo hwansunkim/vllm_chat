@@ -113,6 +113,8 @@ def run_config(
     }
     if prior and cfg.target_duration_minutes and (prior.get("elapsed_minutes") or 0) >= cfg.target_duration_minutes:
         raise ValueError("Saved run has already reached the target duration")
+    if prior and cfg.end_elapsed_minutes() and (prior.get("elapsed_minutes") or 0) >= cfg.end_elapsed_minutes():
+        raise ValueError("Saved run has already reached the end time")
     if prior:
         from ..memory_compressor import build_memory_block
         # 구조화 기억을 새 run 으로 이어받는다 — 새 run 의 압축·다음 재개도 이전 기억을 본다.
@@ -237,6 +239,7 @@ def run_config(
             starvation_waves=cfg.starvation_waves,
             target_duration_minutes=(cfg.target_duration_minutes - (prior.get("elapsed_minutes") or 0)) if prior and cfg.target_duration_minutes else cfg.target_duration_minutes,
             timed_events_state=json.loads(prior["timed_events_json"]) if prior and prior.get("timed_events_json") else None,
+            end_elapsed_minutes=cfg.end_elapsed_minutes(),
         )
     finally:
         sim.__dict__.pop("_emit", None)

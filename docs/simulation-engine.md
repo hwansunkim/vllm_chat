@@ -317,6 +317,9 @@ now_elapsed = _current_elapsed_minutes(run_wave)   ← 이번 wave 시작 벽시
 ── 목표 기간 체크 ──
 22. target_minutes > 0 이고 (_current_elapsed_minutes(run_wave+1) - baseline) >= target
        → end_reason = "target_duration", break
+       (종료 시각 end_elapsed_minutes(절대)는 run() 시작에서 남은 분 = end − baseline 으로 바꿔 target 과 min 을 취한다.
+        같은 마감이 시간 점프 클램프에도 걸려 정확히 그 분에 끝난다. 이미 지났으면 wave 를 돌리지 않는다.
+        fixed 모드는 루프 시작에서 이번 wave 끝이 종료 시각을 넘으면 그 전 경계에서 멈춘다 — 넘지 않는다.)
 
 23. step_delay 만큼 sleep (stop_event 확인하며)
 

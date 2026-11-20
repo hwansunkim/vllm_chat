@@ -218,6 +218,8 @@ def resume_simulation(run_id: str):
                 starvation_waves=cfg.starvation_waves,
                 target_duration_minutes=cfg.target_duration_minutes,
                 timed_events_state=json.loads(run["timed_events_json"]) if run.get("timed_events_json") else None,
+                # 종료 시각은 절대 시각이라 재개해도 같은 순간에 끝난다(이미 지났으면 wave 0개).
+                end_elapsed_minutes=cfg.end_elapsed_minutes(),
             )
             finalize_run(new_db, run_sim_id, stop_ev, sim, eq)
         except Exception as e:

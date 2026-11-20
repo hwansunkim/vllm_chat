@@ -3,7 +3,7 @@
 
 import { sim, DEFAULT_DURATION_UNIT, normalizeTargetDuration,
          minutesToDurationParts, durationPartsToMinutes,
-         isTimeConceptDisabled } from '../state.js';
+         isTimeConceptDisabled, normalizeEndClock, endClockElapsedMinutes } from '../state.js';
 
 // 마지막으로 폼에 그려 넣은 (숫자, 단위)와 그때의 원본 분 값.
 // 저장된 분 값이 어떤 단위로도 딱 떨어지지 않으면 화면에는 일 단위 근사치를 보여주는데,
@@ -124,4 +124,85 @@ export function initTargetDurationUI() {
   // 시간 모드/wave당 시간/최대 wave 수는 목표 기간의 활성 여부와 안내 문구에 영향을 준다.
   document.getElementById('sim-time-per-wave')?.addEventListener('input', updateTargetDurationUI);
   document.getElementById('sim-max-waves')?.addEventListener('input', updateTargetDurationUI);
+}
+
+// ── 종료 시각 ("N일차 HH:MM" ↔ sim_end_day / sim_end_time) ─────────────────────
+
+export function renderEndClock() {
+  const dayEl  = document.getElementById('sim-end-day');
+  const timeEl = document.getElementById('sim-end-time');
+  if (!dayEl || !timeEl) return;
+  const e = normalizeEndClock(sim.sim_end_day, sim.sim_end_time);
+  sim.sim_end_day = e.day;
+  sim.sim_end_time = e.time;
+  dayEl.value  = e.day === null ? '' : String(e.day);
+  timeEl.value = e.time ?? '';
+  updateEndClockUI();
+}
+
+/** 폼 → { day, time }. 패널이 없으면 상태 그대로. 짝이 안 맞거나 잘못되면 둘 다 null. */
+export function readEndClock() {
+  const dayEl  = document.getElementById('sim-end-day');
+  const timeEl = document.getElementById('sim-end-time');
+  if (!dayEl || !timeEl) return normalizeEndClock(sim.sim_end_day, sim.sim_end_time);
+  return normalizeEndClock(dayEl.value, timeEl.value);
+}
+
+export function updateEndClockUI() {
+  const dayEl  = document.getElementById('sim-end-day');
+  const timeEl = document.getElementById('sim-end-time');
+  const hintEl = document.getElementById('sim-end-time-hint');
+  if (!dayEl || !timeEl || !hintEl) return;
+  const mode = document.getElementById('sim-time-mode')?.value === 'variable' ? 'variable' : 'fixed';
+  const tpw  = parseInt(document.getElementById('sim-time-per-wave')?.value) || 0;
+  const off  = isTimeConceptDisabled(mode, tpw);
+  dayEl.disabled = off;
+  timeEl.disabled = off;
+  hintEl.classList.remove('sim-hint-warn', 'sim-hint-off');
+  if (off) {
+    hintEl.classList.add('sim-hint-off');
+    hintEl.textContent = '시간 개념이 꺼져 있어 사용할 수 없습니다 (시간 모드 "고정" + wave당 시간 0분).';
+    return;
+  }
+  const rawDay = String(dayEl.value).trim(), rawTime = String(timeEl.value).trim();
+  if (!rawDay && !rawTime) {
+    hintEl.textContent = '비워두면 종료 시각 없이 실행합니다.';
+    return;
+  }
+  const e = normalizeEndClock(rawDay, rawTime);
+  if (e.day === null) {
+    hintEl.classList.add('sim-hint-warn');
+    hintEl.textContent = '일차(1 이상)와 시각(HH:MM, 00:00~24:00)을 모두 입력해야 적용됩니다.';
+    return;
+  }
+  const start = document.getElementById('sim-start-time')?.value || sim.sim_start_time || '09:00';
+  const mins = endClockElapsedMinutes(e.day, e.time, start);
+  if (mins <= 0) {
+    hintEl.classList.add('sim-hint-warn');
+    hintEl.textContent = `시작 시각(1일차 ${start})보다 뒤여야 합니다.`;
+    return;
+  }
+  // 고정 모드는 wave 길이를 자를 수 없어 종료 시각을 넘지 않는 마지막 wave 경계에서 끝난다(엔진 runner.run).
+  if (mode === 'fixed' && tpw > 0 && mins % tpw) {
+    const last = mins - (mins % tpw);
+    hintEl.textContent = `= 시작부터 ${mins.toLocaleString('ko-KR')}분 · 고정 모드라 종료 시각을 넘지 않는 `
+                       + `마지막 wave 경계(${last.toLocaleString('ko-KR')}분)에서 끝납니다`;
+    return;
+  }
+  hintEl.textContent = `= 시작부터 ${mins.toLocaleString('ko-KR')}분 · ${e.day}일차 ${e.time}에 정확히 종료됩니다`;
+}
+
+export function initEndClockUI() {
+  const dayEl  = document.getElementById('sim-end-day');
+  const timeEl = document.getElementById('sim-end-time');
+  if (!dayEl || !timeEl) return;
+  const sync = () => {
+    ({ day: sim.sim_end_day, time: sim.sim_end_time } = readEndClock());
+    updateEndClockUI();
+  };
+  dayEl.addEventListener('input', sync);
+  timeEl.addEventListener('input', sync);
+  for (const id of ['sim-start-time', 'sim-time-per-wave', 'sim-time-mode']) {
+    document.getElementById(id)?.addEventListener(id === 'sim-time-mode' ? 'change' : 'input', updateEndClockUI);
+  }
 }

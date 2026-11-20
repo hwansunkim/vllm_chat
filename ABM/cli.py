@@ -190,6 +190,8 @@ def _build_config(args):
         data["max_waves"] = args.max_waves
     if args.target_minutes is not None:
         data["target_duration_minutes"] = args.target_minutes or None
+    if getattr(args, "end_at", None) is not None:
+        data["sim_end_day"], data["sim_end_time"] = _parse_end_at(args.end_at)
     if args.server_id is not None:
         data["server_id"] = args.server_id or None
     if args.temperature is not None:
@@ -208,7 +210,24 @@ def _build_config(args):
             raise ConfigError(
                 f"이 실행은 이미 목표 기간에 도달했습니다(경과 {done}분 ≥ {cfg.target_duration_minutes}분)."
             )
+    if resume_row is not None and cfg.end_elapsed_minutes():
+        done = resume_row["elapsed_minutes"] or 0
+        if done >= cfg.end_elapsed_minutes():
+            raise ConfigError(
+                f"이 실행은 이미 종료 시각({cfg.sim_end_day}일차 {cfg.sim_end_time})에 도달했습니다."
+            )
     return cfg, (name or "시나리오")
+
+
+def _parse_end_at(text: str) -> tuple[int | None, str | None]:
+    """``--end-at`` 값 — "7일차 24:00" 또는 "7 24:00". "none"·빈 값은 종료 시각을 지운다."""
+    t = (text or "").strip()
+    if t.lower() in ("", "none", "off"):
+        return None, None
+    m = re.fullmatch(r"(\d+)\s*(?:일차)?\s+(\d{1,2}:\d{2})", t)
+    if not m:
+        raise ConfigError(f"--end-at 형식은 'N일차 HH:MM' 입니다: {text!r}")
+    return int(m[1]), m[2]
 
 
 def _load_resume_source(args) -> tuple[dict, str, dict]:
@@ -426,6 +445,7 @@ def _dry_run(cfg, scenario_name: str) -> int:
           f"{'  ⚠ 에이전트 목록에 없습니다' if cfg.start_agent not in {a.name for a in cfg.agents} else ''}")
     print(f"max_waves    {cfg.max_waves}")
     print(f"목표 기간     {cfg.target_duration_minutes or '미사용'}")
+    print(f"종료 시각     {f'{cfg.sim_end_day}일차 {cfg.sim_end_time}' if cfg.sim_end_day else '미사용'}")
     print(f"시간         {cfg.time_mode} · wave당 {cfg.time_per_wave}분 · "
           f"시작 {cfg.sim_start_weekday} {cfg.sim_start_time}")
     if cfg.time_mode == "variable":
@@ -854,6 +874,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_toggles(r)
     r.add_argument("--max-waves", type=int, help="config 오버라이드")
     r.add_argument("--target-minutes", type=int, help="목표 기간(분). 0 = 미사용")
+    r.add_argument("--end-at", metavar="'N일차 HH:MM'", help="종료 시각(예: '7일차 24:00'). none = 미사용")
     r.add_argument("--server-id", help="LLM 서버 id 오버라이드")
     r.add_argument("--temperature", type=float, help="샘플링 온도 오버라이드")
     r.add_argument("--step-delay", type=float, help="wave 간 대기(초) 오버라이드")
