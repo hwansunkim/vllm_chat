@@ -277,33 +277,9 @@
             <select id="sim-start-agent"></select>
           </div>
           <div class="sim-option-row">
-            <label>최대 wave 수 <span class="sim-opt-note">(안전장치)</span><span class="sim-help" aria-hidden="true" data-tooltip="이번 실행에서 진행할 wave 수 상한. 목표 기간과 함께 쓰면 둘 중 먼저 도달하는 조건에서 종료됩니다.">?</span></label>
+            <label>최대 wave 수 <span class="sim-opt-note">(안전장치)</span><span class="sim-help" aria-hidden="true" data-tooltip="이번 실행에서 진행할 wave 수 상한(안전장치). 종료 조건(시간 설정의 종료)보다 먼저 닿으면 여기서 멈춥니다.">?</span></label>
             <input type="number" id="sim-max-waves" value="10" min="1" max="5000"/>
           </div>
-          <div class="sim-option-row">
-            <label>목표 기간 <span class="sim-opt-note">(이번 실행 기준)</span><span class="sim-help" aria-hidden="true" data-tooltip="시뮬레이션 내 경과 시간이 이 기간에 도달하면 정상 종료됩니다. 비워두면 사용하지 않습니다. 단위(일·주·개월·년)는 내부적으로 분으로 환산해 저장/전송합니다.">?</span></label>
-            <div class="sim-duration-row">
-              <input type="number" id="sim-target-duration-value" class="sim-duration-value"
-                     min="0" step="any" placeholder="미사용"/>
-              <select id="sim-target-duration-unit" class="sim-duration-unit">
-                <option value="day">일</option>
-                <option value="week">주</option>
-                <option value="month">개월</option>
-                <option value="year">년</option>
-              </select>
-            </div>
-          </div>
-          <div class="sim-server-hint" id="sim-target-duration-hint"></div>
-          <div class="sim-option-row">
-            <label>종료 시각 <span class="sim-opt-note">(시뮬레이션 내 시각)</span><span class="sim-help" aria-hidden="true" data-tooltip="시뮬레이션 시계가 이 시각을 넘지 않고 종료됩니다. 가변 시간 모드는 정확히 그 순간, 고정 시간 모드는 그 시각을 넘지 않는 마지막 wave 경계에서 끝납니다. 시작일이 1일차이고, 24:00은 그날 자정(다음 날 0시)입니다. 재개해도 같은 시각에 끝납니다. 목표 기간과 함께 쓰면 먼저 도달하는 쪽에서 종료됩니다. 비워두면 사용하지 않습니다.">?</span></label>
-            <div class="sim-duration-row">
-              <input type="number" id="sim-end-day" class="sim-duration-value" min="1" step="1" placeholder="미사용"/>
-              <span class="sim-end-day-unit">일차</span>
-              <input type="text" id="sim-end-time" class="sim-end-time" inputmode="numeric"
-                     placeholder="HH:MM" maxlength="5"/>
-            </div>
-          </div>
-          <div class="sim-server-hint" id="sim-end-time-hint"></div>
           <div class="sim-option-row">
             <label>LLM 서버<span class="sim-help" aria-hidden="true" data-tooltip="이 시뮬레이션의 추론 요청을 처리할 vLLM 서버. '기본 서버'를 고르면 전역 설정에서 선택된 서버를 사용합니다.">?</span></label>
             <select id="sim-server-select"><option value="">기본 서버</option></select>
@@ -343,6 +319,37 @@
             <input type="time" id="sim-start-time" value="09:00"/>
           </div>
           <div class="sim-option-row">
+            <label>종료<span class="sim-help" aria-hidden="true" data-tooltip="새 실행을 언제 끝낼지 하나를 고릅니다. 종료 시각 = 'N일차 HH:MM'(시작일이 1일차, 24:00은 그날 자정). 기간 = 시작부터 이만큼 흐르면 종료. 종료하지 않음 = 최대 wave 수까지. 가변 시간 모드는 어느 방식이든 정확히 그 시점에 끝납니다. 고정 시간 모드에서는 종료 시각이면 넘지 않는 마지막 wave 경계에서, 기간이면 그 기간에 닿는 wave까지 진행하고 끝납니다. 이어서 실행할 때는 여기 값이 아니라 이어서 실행 창에서 정한 추가 기간·종료 시각을 씁니다.">?</span></label>
+            <div class="sim-end-mode" role="radiogroup" aria-label="종료 방식">
+              <label><input type="radio" name="sim-end-mode" value="clock"/> 종료 시각</label>
+              <label><input type="radio" name="sim-end-mode" value="duration"/> 기간</label>
+              <label><input type="radio" name="sim-end-mode" value="none"/> 종료하지 않음</label>
+            </div>
+          </div>
+          <div class="sim-option-row sim-end-input" data-end-mode="clock">
+            <label></label>
+            <div class="sim-duration-row">
+              <input type="number" id="sim-end-day" class="sim-duration-value" min="1" step="1" placeholder="일차"/>
+              <span class="sim-end-day-unit">일차</span>
+              <input type="text" id="sim-end-time" class="sim-end-time" inputmode="numeric"
+                     placeholder="HH:MM" maxlength="5"/>
+            </div>
+          </div>
+          <div class="sim-option-row sim-end-input" data-end-mode="duration">
+            <label></label>
+            <div class="sim-duration-row">
+              <input type="number" id="sim-target-duration-value" class="sim-duration-value"
+                     min="0" step="any" placeholder="기간"/>
+              <select id="sim-target-duration-unit" class="sim-duration-unit">
+                <option value="day">일</option>
+                <option value="week">주</option>
+                <option value="month">개월</option>
+                <option value="year">년</option>
+              </select>
+            </div>
+          </div>
+          <div class="sim-server-hint" id="sim-end-hint"></div>
+          <div class="sim-option-row">
             <label>wave당 시간 (분)<span class="sim-help" aria-hidden="true" data-tooltip="wave마다 경과하는 시간(분). 0 = 시간 개념 비활성. 시간 모드가 '가변'이면 무시됩니다.">?</span></label>
             <input type="number" id="sim-time-per-wave" value="30" min="0" max="720" step="5"/>
           </div>
@@ -354,7 +361,7 @@
             </select>
           </div>
           <div class="sim-option-row">
-            <label>소외 재투입 간격(wave)<span class="sim-help" aria-hidden="true" data-tooltip="다른 에이전트들이 대화 중이어도, 마지막으로 턴을 받은 지 이 wave 수 이상 지난 에이전트에게 턴을 한 번 줍니다 — 혼자 다른 방에 간 사람이 영영 말할 기회를 못 얻는 것을 막습니다(수면·용무·이동 등 상태 중인 에이전트는 제외). 전원이 침묵하면 상태에 묶이지 않은 전원을 다시 초대하고, 2회 연속 침묵부터는 시간을 크게 건너뜁니다. 대화가 시들해지는 것만으로는 시뮬레이션이 끝나지 않습니다(종료는 최대 wave 수 · 목표 기간 도달 시).">?</span></label>
+            <label>소외 재투입 간격(wave)<span class="sim-help" aria-hidden="true" data-tooltip="다른 에이전트들이 대화 중이어도, 마지막으로 턴을 받은 지 이 wave 수 이상 지난 에이전트에게 턴을 한 번 줍니다 — 혼자 다른 방에 간 사람이 영영 말할 기회를 못 얻는 것을 막습니다(수면·용무·이동 등 상태 중인 에이전트는 제외). 전원이 침묵하면 상태에 묶이지 않은 전원을 다시 초대하고, 2회 연속 침묵부터는 시간을 크게 건너뜁니다. 대화가 시들해지는 것만으로는 시뮬레이션이 끝나지 않습니다(종료는 시간 설정의 종료 조건 또는 최대 wave 수).">?</span></label>
             <div class="sim-lang-fix-row">
               <input type="number" id="sim-starvation-waves" value="3" min="1" max="20" step="1"
                      class="sim-lang-fix-count"/>

@@ -426,7 +426,7 @@ export function updateInfectionTimeWarning() {
   const warnEl = document.getElementById('sim-inf-time-warn');
   if (!warnEl) return;
   // 시간 모드/wave당 시간은 폼에서 실시간으로 읽는다 — 아직 sim에 반영되기 전일 수 있다
-  // (updateTargetDurationUI와 같은 규칙).
+  // (updateEndConditionUI와 같은 규칙).
   const modeEl = document.getElementById('sim-time-mode');
   const tpwEl  = document.getElementById('sim-time-per-wave');
   const mode = modeEl ? (modeEl.value === 'variable' ? 'variable' : 'fixed') : sim.time_mode;

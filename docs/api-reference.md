@@ -187,9 +187,12 @@ Prefix `/api/simulation`. 저장소는 채팅 DB `simulation_scenarios`.
 ### `POST /continue` (`SimContinueConfig`) → `{ "status": "continuing" }`
 ```json
 { "start_agent", "max_waves": 10, "step_delay": 1.0, "events": [],
-  "target_duration_minutes": null }
+  "target_duration_minutes": null, "sim_end_day": null, "sim_end_time": null, "to_original_end": false }
 ```
-`409` `status ∉ {done, stopped}` 또는 `sim_obj` 없음.
+연장 조건(`ExtendFields`)은 셋 중 하나만: `target_duration_minutes` = 지금부터 **추가** 분(고정 모드에서 닿는 wave 까지), `sim_end_day`/`sim_end_time` =
+그 시각까지(절대, 고정 모드에서 넘지 않음), `to_original_end` = 원래 시나리오 종료 조건까지(그 조건의 종류를 따름). 모두 없으면 `max_waves`까지. 원래 시나리오의 목표 기간·
+종료 시각은 다시 적용하지 않는다(`docs/decisions.md` 2026-11-20).
+`409` `status ∉ {done, stopped}` 또는 `sim_obj` 없음, `400` 연장 종료 시점이 이미 지남·원래 종료 조건 없음.
 **감염 모델·에이전트 등은 바꿀 수 없다** — `/start` 시점 config 스냅샷이 유효.
 
 ### `POST /load/{run_id}` → 메모리에 복원, 실행 안 함
@@ -199,8 +202,12 @@ Prefix `/api/simulation`. 저장소는 채팅 DB `simulation_scenarios`.
 ```
 `404` 없는 run, `400` config 스냅샷 없음, `409` 실행 중.
 
-### `POST /resume/{run_id}` → `{ "status": "resuming", "start_wave": <int> }`
-복원 + 즉시 스레드 실행. `404`/`400`/`409` 동일.
+### `POST /resume/{run_id}` (`ResumeRequest`, 본문 생략 가능) → `{ "status": "resuming", "start_wave": <int> }`
+복원 + 즉시 스레드 실행. 본문은 `/continue` 와 같은 연장 조건(`ExtendFields`). `404`/`400`/`409` 동일, 연장 조건 오류도 `400`.
+
+### `GET /status` → `{ "status", "log_count", "edge_count", "elapsed_minutes", "sim_start_time", "original_end_elapsed" }`
+메모리 실행의 시작부터 경과분, 그 실행 설정 스냅샷(`config_json`)의 시작 시각과 원래 종료 시점(종료 시각 우선, 없으면 기간)의
+절대 경과분. 실행 객체가 없으면 `null`. 이어서 실행 창이 편집 중인 설정 대신 이 값을 쓴다.
 
 ---
 

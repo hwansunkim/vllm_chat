@@ -12,6 +12,8 @@ import uuid
 
 from fastapi import APIRouter, HTTPException
 
+from ABM.simulation.extend import ExtensionError, original_end, resolve_extension
+
 from ....db.database import get_db
 from ..runner import fold_elapsed_and_reset_waves, finalize_run, swap_event_queue
 from ..schemas import SimContinueConfig, SimStartConfig
@@ -152,6 +154,20 @@ def continue_simulation(cfg: SimContinueConfig):
         sim_obj = _sim.get("sim_obj")
         if sim_obj is None:
             raise HTTPException(409, "이어서 실행할 시뮬레이션 상태가 없습니다")
+        # 연장 조건 → 절대 종료 경과분. 원래 종료 조건은 다시 적용하지 않는다(docs/decisions.md 2026-11-20).
+        try:
+            try:
+                _orig = original_end(SimStartConfig(**json.loads(_sim.get("config_json") or "{}")))
+            except Exception:
+                _orig = (None, None)
+            extend = resolve_extension(
+                sim_obj._current_elapsed_minutes(), getattr(sim_obj, "_sim_start_minutes", 9 * 60),
+                add_minutes=cfg.target_duration_minutes,
+                end_day=cfg.sim_end_day, end_time=cfg.sim_end_time,
+                to_original_end=cfg.to_original_end, original=_orig,
+            )
+        except ExtensionError as e:
+            raise HTTPException(400, str(e))
         _sim["status"]     = "running"
         _sim["run_sim_id"] = run_sim_id
 
@@ -212,7 +228,8 @@ def continue_simulation(cfg: SimContinueConfig):
                 events=[e.model_dump() for e in timed_only],
                 resume_wave=pending,
                 starvation_waves=starvation_waves,
-                target_duration_minutes=cfg.target_duration_minutes,
+                # 연장 조건 — 기간은 상대(닿는 wave 까지), 종료 시각은 절대(넘지 않음). ABM/simulation/extend.py.
+                **extend.run_kwargs(),
             )
             finalize_run(db, run_sim_id, stop_ev, sim_obj, eq)
         except Exception as e:

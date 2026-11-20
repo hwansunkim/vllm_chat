@@ -10,7 +10,9 @@ import uuid
 from fastapi import APIRouter, HTTPException
 
 from ..runner import finalize_run, infection_badge_snapshot, swap_event_queue
-from ..schemas import SimStartConfig
+from ABM.simulation.extend import ExtensionError, original_end, resolve_extension
+
+from ..schemas import ResumeRequest, SimStartConfig
 from ..state import _BUSY_STATES, _sim, _sim_lock, get_sim_db
 from .llm_config import _make_agent_llm_map, _make_llm
 
@@ -19,8 +21,13 @@ router = APIRouter()
 
 
 @router.post("/resume/{run_id}")
-def resume_simulation(run_id: str):
-    """과거 실행 상태를 복원해 이어서 실행."""
+def resume_simulation(run_id: str, req: ResumeRequest | None = None):
+    """과거 실행 상태를 복원해 이어서 실행.
+
+    본문(``ResumeRequest``)의 연장 조건 하나로 끝난다 — 추가 기간 / 종료 시각 / 원래 종료 시각까지. 원래 시나리오의
+    목표 기간·종료 시각은 다시 적용하지 않는다(docs/decisions.md 2026-11-20). 본문이 없으면 max_waves 까지.
+    """
+    req = req or ResumeRequest()
     run_sim_id = str(uuid.uuid4())
     with _sim_lock:
         if _sim["status"] in _BUSY_STATES:
@@ -30,10 +37,15 @@ def resume_simulation(run_id: str):
 
     db = get_sim_db()
     run = db.get_run(run_id)
-    if run is None:
-        # Roll back the optimistic status flip before raising.
+    def _rollback():
+        """낙관적 상태 전환을 되돌린다 — 거부된 요청의 새 실행 ID 가 전역 상태에 남지 않게(Codex 리뷰 2026-11-20 P2)."""
         with _sim_lock:
             _sim["status"] = "idle"
+            if _sim.get("run_sim_id") == run_sim_id:
+                _sim["run_sim_id"] = None
+
+    if run is None:
+        _rollback()
         raise HTTPException(404, "Run not found")
 
     config_json = run.get("config_json") or "{}"
@@ -43,9 +55,20 @@ def resume_simulation(run_id: str):
             raise ValueError("empty config")
         cfg = SimStartConfig(**cfg_dict)
     except Exception:
-        with _sim_lock:
-            _sim["status"] = "idle"
+        _rollback()
         raise HTTPException(400, "이 실행은 설정 스냅샷이 없어 재개할 수 없습니다")
+
+    try:
+        sh, sm = (int(x) for x in (cfg.sim_start_time or "09:00").split(":"))
+        extend = resolve_extension(
+            run.get("elapsed_minutes") or 0, sh * 60 + sm,
+            add_minutes=req.target_duration_minutes,
+            end_day=req.sim_end_day, end_time=req.sim_end_time,
+            to_original_end=req.to_original_end, original=original_end(cfg),
+        )
+    except ExtensionError as e:
+        _rollback()
+        raise HTTPException(400, str(e))
 
     # 이 재개 run 의 첫 wave 가 가질 누적 표시 wave 번호.
     # 직전 run 의 시작점(start_wave, 구버전 row 는 0) + 그 run 이 완료한 wave 수.
@@ -216,10 +239,10 @@ def resume_simulation(run_id: str):
                 # SimStartConfig 라 필드가 존재한다(옛 config_json 의
                 # max_silence_waves 는 스키마 validator 가 옮겨 읽는다).
                 starvation_waves=cfg.starvation_waves,
-                target_duration_minutes=cfg.target_duration_minutes,
+                # 연장 조건만 쓴다(원래 목표 기간·종료 시각은 다시 적용하지 않음). 기간은 상대(닿는 wave 까지),
+                # 종료 시각은 절대(넘지 않음) — ABM/simulation/extend.py.
                 timed_events_state=json.loads(run["timed_events_json"]) if run.get("timed_events_json") else None,
-                # 종료 시각은 절대 시각이라 재개해도 같은 순간에 끝난다(이미 지났으면 wave 0개).
-                end_elapsed_minutes=cfg.end_elapsed_minutes(),
+                **extend.run_kwargs(),
             )
             finalize_run(new_db, run_sim_id, stop_ev, sim, eq)
         except Exception as e:

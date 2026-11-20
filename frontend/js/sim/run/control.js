@@ -1,7 +1,8 @@
 // frontend/js/sim/run/control.js
 // Start / stop / continue / status-badge logic for simulation runs.
 
-import { sim, normalizeTargetDuration } from '../state.js';
+import { sim } from '../state.js';
+import { openExtendDialog } from './extend-dialog.js';
 import { buildSimConfig } from '../config.js';
 import { readConfigFromUI } from '../settings/page.js';
 import { renderAgentCards, resetRunState, updateAgentInfection } from './cards.js';
@@ -119,14 +120,30 @@ export async function continueSimulation() {
   // sim_obj를 그대로 이어 쓰기 때문이다. 즉 감염 설정은 /start 또는 /load 시점의
   // config 스냅샷이 계속 유효하며, 설정 화면에서 바꾼 값은 다음 /start부터 적용된다.
   // (여기에 실어 보내면 Pydantic이 조용히 무시해 "바꿨는데 안 먹는" 오해만 만든다.)
+  //
+  // 종료: 이어서 실행 창에서 고른 연장 조건 하나(추가 기간·종료 시각·원래 종료 시점까지). 설정 화면의
+  // 종료 조건은 새 실행용이라 쓰지 않는다(docs/decisions.md 2026-11-20).
+  // 현재 경과·시작 시각·원래 종료 시점은 메모리에 있는 **그 실행**의 값(/status)을 쓴다 — 설정 화면은 새 실행용으로
+  // 편집 중일 수 있다(Codex 리뷰 2026-11-20 P2). 못 받으면 잘못된 안내로 열지 않고 알린다.
+  let status = null;
+  try { status = await (await fetch('/api/simulation/status')).json(); } catch { status = null; }
+  if (!status || !status.sim_start_time) {
+    alert('실행 상태를 불러오지 못해 이어서 실행 창을 열 수 없습니다. 잠시 후 다시 시도하세요.');
+    return;
+  }
+  const extend = await openExtendDialog({
+    currentElapsed: Number.isFinite(status.elapsed_minutes) ? status.elapsed_minutes : null,
+    startTime:      status.sim_start_time,
+    originalEnd:    Number.isFinite(status.original_end_elapsed) ? status.original_end_elapsed : null,
+  });
+  if (!extend) return;
   const res = await fetch('/api/simulation/continue', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       start_agent: sim.start_agent,
       max_waves:   sim.max_waves,
-      // max_waves와 같은 "이번 이어서 실행" 예산 — 복원된 누적 경과와 무관하게 이만큼 더 진행한다.
-      target_duration_minutes: normalizeTargetDuration(sim.target_duration_minutes),
+      ...extend,                       // ExtendFields — 셋 중 하나
       step_delay:  sim.step_delay,
       events:      sim.events,
     }),

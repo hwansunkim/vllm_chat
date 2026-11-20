@@ -348,6 +348,53 @@ class SystemAgentConfig(BaseModel):
     digest_waves:          int   = 6
 
 
+def _normalize_end_time(v):
+    """종료 시각 'HH:MM'(00:00~24:00) 검증·정규화. 빈 값은 None."""
+    if v in (None, ""):
+        return None
+    v = str(v).strip()
+    try:
+        h, m = (int(x) for x in v.split(":"))
+    except ValueError:
+        raise ValueError("sim_end_time must be HH:MM")
+    if not (0 <= h <= 24 and 0 <= m < 60) or (h == 24 and m):
+        raise ValueError("sim_end_time must be between 00:00 and 24:00")
+    return f"{h:02d}:{m:02d}"
+
+
+class ExtendFields(BaseModel):
+    """이어서 실행(/continue·/resume)의 연장 조건 — 셋 중 하나만(없으면 max_waves 까지만).
+
+    원래 시나리오의 종료 조건은 다시 적용하지 않는다(docs/decisions.md 2026-11-20 "이어서 실행은 추가 기간").
+    - ``target_duration_minutes``: 지금부터 이만큼 **더**(분).
+    - ``sim_end_day``/``sim_end_time``: 그 시각까지(절대, "N일차 HH:MM").
+    - ``to_original_end``: 원래 시나리오의 종료 시점까지(끊긴 실행 복구).
+    계산은 ``ABM/simulation/extend.py::resolve_extension``(종류 보존 — 기간은 상대, 종료 시각은 절대).
+    """
+    target_duration_minutes: int | None = Field(default=None, ge=1)
+    sim_end_day:             int | None = Field(default=None, ge=1)
+    sim_end_time:            str | None = None
+    to_original_end:         bool       = False
+
+    @field_validator("sim_end_time")
+    @classmethod
+    def _valid_end_time(cls, v):
+        return _normalize_end_time(v)
+
+    @model_validator(mode="after")
+    def _one_extension(self):
+        if (self.sim_end_day is None) != (self.sim_end_time is None):
+            raise ValueError("sim_end_day and sim_end_time must be set together")
+        chosen = [self.target_duration_minutes is not None, self.sim_end_day is not None, self.to_original_end]
+        if sum(chosen) > 1:
+            raise ValueError("choose only one of target_duration_minutes, sim_end_day/sim_end_time, to_original_end")
+        return self
+
+
+class ResumeRequest(ExtendFields):
+    """POST /resume/{run_id} 본문 — 연장 조건만. 생략하면 연장 조건 없음(max_waves 까지)."""
+
+
 class SimStartConfig(BaseModel):
     scenario_id:            str | None       = None
     agents:                 list[AgentConfig]
@@ -500,16 +547,7 @@ class SimStartConfig(BaseModel):
     @field_validator("sim_end_time")
     @classmethod
     def _valid_end_time(cls, v):
-        if v in (None, ""):
-            return None
-        v = str(v).strip()
-        try:
-            h, m = (int(x) for x in v.split(":"))
-        except ValueError:
-            raise ValueError("sim_end_time must be HH:MM")
-        if not (0 <= h <= 24 and 0 <= m < 60) or (h == 24 and m):
-            raise ValueError("sim_end_time must be between 00:00 and 24:00")
-        return f"{h:02d}:{m:02d}"
+        return _normalize_end_time(v)
 
     @model_validator(mode="after")
     def _end_clock_pair(self):
@@ -626,13 +664,12 @@ class ContractPreviewResponse(BaseModel):
     warnings:        list[str] = []
 
 
-class SimContinueConfig(BaseModel):
+class SimContinueConfig(ExtendFields):
+    """POST /continue — 메모리의 실행을 이어 간다. 연장 조건은 ``ExtendFields``(추가 기간이 기본 의미)."""
     start_agent: str
     max_waves:   int              = 10
     step_delay:  float            = 1.0
     events:      list[ScenarioEvent] = []
-    # max_waves와 같은 성격의 "이번 이어서 실행" 예산. None = 목표 기간 미사용.
-    target_duration_minutes: int | None = Field(default=None, ge=1)
 
 
 # ── 사후 인터뷰 ────────────────────────────────────────────────────────────────

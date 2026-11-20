@@ -188,10 +188,17 @@ def _build_config(args):
     # 구 시나리오 스냅샷에만 있는 폐기 필드 — 런타임이 무시하지만 남겨둬도 무해하다.
     if args.max_waves is not None:
         data["max_waves"] = args.max_waves
-    if args.target_minutes is not None:
-        data["target_duration_minutes"] = args.target_minutes or None
-    if getattr(args, "end_at", None) is not None:
-        data["sim_end_day"], data["sim_end_time"] = _parse_end_at(args.end_at)
+    if resume_row is not None:
+        # 재개는 시나리오 설정을 바꾸지 않는다 — 종료는 연장 조건(--add / --end-at / --to-original-end)으로만.
+        if args.target_minutes is not None:
+            raise ConfigError("--resume 에서는 --target-minutes 대신 --add 로 추가 기간을 지정하세요.")
+    else:
+        if getattr(args, "add", None) or getattr(args, "to_original_end", False):
+            raise ConfigError("--add / --to-original-end 는 --resume 과 함께만 쓸 수 있습니다.")
+        if args.target_minutes is not None:
+            data["target_duration_minutes"] = args.target_minutes or None
+        if getattr(args, "end_at", None) is not None:
+            data["sim_end_day"], data["sim_end_time"] = _parse_end_at(args.end_at)
     if args.server_id is not None:
         data["server_id"] = args.server_id or None
     if args.temperature is not None:
@@ -203,20 +210,38 @@ def _build_config(args):
         cfg = SimStartConfig(**data)
     except ValidationError as e:
         raise ConfigError(f"시나리오 설정이 스키마를 만족하지 않습니다:\n{e}") from e
-    if resume_row is not None and cfg.target_duration_minutes:
-        # 목표 기간은 원래 시나리오의 누적 종료 시점이다 — 이미 지났으면 이어 갈 것이 없다.
-        done = resume_row["elapsed_minutes"] or 0
-        if done >= cfg.target_duration_minutes:
-            raise ConfigError(
-                f"이 실행은 이미 목표 기간에 도달했습니다(경과 {done}분 ≥ {cfg.target_duration_minutes}분)."
+    args.extend = None
+    if resume_row is not None:
+        # 이어서 실행 = 추가 기간(docs/decisions.md 2026-11-20). 원래 종료 조건은 --to-original-end 일 때만.
+        from ABM.simulation.extend import ExtensionError, original_end, resolve_extension
+        end_day = end_time = None
+        if getattr(args, "end_at", None) is not None:
+            end_day, end_time = _parse_end_at(args.end_at)
+        sh, sm = (int(x) for x in (cfg.sim_start_time or "09:00").split(":"))
+        try:
+            args.extend = resolve_extension(
+                resume_row["elapsed_minutes"] or 0, sh * 60 + sm,
+                add_minutes=_parse_add(args.add) if getattr(args, "add", None) else None,
+                end_day=end_day, end_time=end_time,
+                to_original_end=bool(getattr(args, "to_original_end", False)),
+                original=original_end(cfg),
             )
-    if resume_row is not None and cfg.end_elapsed_minutes():
-        done = resume_row["elapsed_minutes"] or 0
-        if done >= cfg.end_elapsed_minutes():
-            raise ConfigError(
-                f"이 실행은 이미 종료 시각({cfg.sim_end_day}일차 {cfg.sim_end_time})에 도달했습니다."
-            )
+        except ExtensionError as e:
+            raise ConfigError(str(e)) from e
+        if args.extend.target_minutes is None and args.extend.end_elapsed is None:
+            raise ConfigError("--resume 에는 --add(추가 기간), --end-at(종료 시각), --to-original-end 중 하나가 필요합니다.")
     return cfg, (name or "시나리오")
+
+
+_ADD_UNITS = {"분": 1, "m": 1, "min": 1, "시간": 60, "h": 60, "일": 1440, "d": 1440, "주": 10080, "w": 10080}
+
+
+def _parse_add(text: str) -> int:
+    """``--add`` 값 — "1일", "12시간", "90분", "2주"(단위 생략 = 분)."""
+    m = re.fullmatch(r"\s*(\d+)\s*([^\d\s]*)\s*", str(text or ""))
+    if not m or (m[2] and m[2] not in _ADD_UNITS) or int(m[1]) < 1:
+        raise ConfigError(f"--add 형식은 '1일', '12시간', '90분', '2주' 입니다: {text!r}")
+    return int(m[1]) * _ADD_UNITS.get(m[2] or "분", 1)
 
 
 def _parse_end_at(text: str) -> tuple[int | None, str | None]:
@@ -672,6 +697,7 @@ def cmd_run(args) -> int:
                         stop_event=stop_ev,
                         on_event=progress.callback(idx),
                         resume_from=getattr(args, "resume", None),
+                        extend=getattr(args, "extend", None),
                     )
                 except Exception as e:
                     if db is not None:
@@ -874,7 +900,11 @@ def build_parser() -> argparse.ArgumentParser:
     _add_toggles(r)
     r.add_argument("--max-waves", type=int, help="config 오버라이드")
     r.add_argument("--target-minutes", type=int, help="목표 기간(분). 0 = 미사용")
-    r.add_argument("--end-at", metavar="'N일차 HH:MM'", help="종료 시각(예: '7일차 24:00'). none = 미사용")
+    r.add_argument("--end-at", metavar="'N일차 HH:MM'",
+                   help="종료 시각(예: '7일차 24:00'). none = 미사용. --resume 과 함께면 이번 연장의 종료 시각")
+    r.add_argument("--add", metavar="기간", help="--resume 연장: 지금부터 추가로 진행할 기간(예: 1일, 12시간, 90분)")
+    r.add_argument("--to-original-end", action="store_true",
+                   help="--resume 연장: 원래 시나리오의 종료 시점까지(끊긴 실행 복구)")
     r.add_argument("--server-id", help="LLM 서버 id 오버라이드")
     r.add_argument("--temperature", type=float, help="샘플링 온도 오버라이드")
     r.add_argument("--step-delay", type=float, help="wave 간 대기(초) 오버라이드")

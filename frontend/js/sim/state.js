@@ -148,6 +148,19 @@ export function endClockElapsedMinutes(day, time, startTime) {
   return (e.day - 1) * 1440 + eh * 60 + em - ((sh || 0) * 60 + (sm || 0));
 }
 
+/**
+ * 시작부터의 경과분 → { day, time } ("N일차 HH:MM"). 자정에 정확히 끝나면 다음 날 00:00 대신 그날 24:00 으로
+ * 표시한다 — 종료 시각 입력(24:00 허용)과 같은 표기라 "7일차 24:00에 종료"처럼 읽힌다.
+ */
+export function elapsedToDayClock(mins, startTime) {
+  const [sh, sm] = String(startTime || '09:00').split(':').map(Number);
+  const total = (sh || 0) * 60 + (sm || 0) + Math.max(0, Math.round(mins || 0));
+  if (total > 0 && total % 1440 === 0) return { day: total / 1440, time: '24:00' };
+  const day = Math.floor(total / 1440) + 1;
+  const m = total % 1440;
+  return { day, time: `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}` };
+}
+
 /** (숫자, 단위) → 분. 빈 값/0 이하는 null(= 미사용). */
 export function durationPartsToMinutes(value, unitId) {
   const raw = typeof value === 'number' ? value : String(value ?? '').trim();

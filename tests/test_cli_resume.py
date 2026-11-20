@@ -176,15 +176,15 @@ class CliResumeTests(unittest.TestCase):
             self.assertLess(first["elapsed_minutes"], 120)
             self.assertIn(f"--resume {first['run_id']}", err)
 
-            code, err = self._cmd(["run", "--resume", first["run_id"], "--output-dir", out, "--quiet"],
-                                  _ScriptedLLM(), tmp)
+            # 끊긴 실행의 복구는 --to-original-end 로 명시한다(기본 의미는 추가 기간).
+            code, err = self._cmd(["run", "--resume", first["run_id"], "--to-original-end",
+                                   "--output-dir", out, "--quiet"], _ScriptedLLM(), tmp)
             self.assertEqual(code, EXIT_OK, err)
             db, runs = self._runs(tmp)
             second = runs[1]
             self.assertEqual(second["resumed_from"], first["run_id"])
             self.assertEqual(second["start_wave"], first["total_waves"])
-            self.assertGreaterEqual(second["elapsed_minutes"], 120)       # 누적 목표에 도달
-            self.assertLess(second["elapsed_minutes"], 120 + 60)          # 목표만큼 "더" 가지 않는다
+            self.assertEqual(second["elapsed_minutes"], 120)              # 원래 종료 시점에서 정확히
             first_waves = {r["wave"] for r in db.get_run_log(first["run_id"])}
             second_waves = {r["wave"] for r in db.get_run_log(second["run_id"])}
             self.assertGreater(min(second_waves), max(first_waves))       # 누적 wave 번호
@@ -206,13 +206,63 @@ class CliResumeTests(unittest.TestCase):
             self._cmd(["run", scenario, "--quiet", "-o", os.path.join(tmp, "a.md")], _ScriptedLLM(), tmp)
             _, runs = self._runs(tmp)
             done = runs[0]["run_id"]
-            with self.assertRaises(ConfigError) as cm:
+            with self.assertRaises(ConfigError) as cm:                     # 연장 조건 없음
                 self._cmd(["run", "--resume", done, "--quiet"], _ScriptedLLM(), tmp)
-            self.assertIn("목표 기간", str(cm.exception))
+            self.assertIn("--add", str(cm.exception))
+            with self.assertRaises(ConfigError) as cm:                     # 원래 종료 시점은 이미 지남
+                self._cmd(["run", "--resume", done, "--to-original-end", "--quiet"], _ScriptedLLM(), tmp)
+            self.assertIn("이미 지났습니다", str(cm.exception))
+            with self.assertRaises(ConfigError):                           # 재개에서 목표 기간 오버라이드 금지
+                self._cmd(["run", "--resume", done, "--target-minutes", "60"], _ScriptedLLM(), tmp)
+            with self.assertRaises(ConfigError):                           # 둘 이상
+                self._cmd(["run", "--resume", done, "--add", "1시간", "--to-original-end"], _ScriptedLLM(), tmp)
+            with self.assertRaises(ConfigError):                           # --add 는 재개 전용
+                self._cmd(["run", scenario, "--add", "1일"], _ScriptedLLM(), tmp)
             with self.assertRaises(ConfigError):
                 self._cmd(["run", scenario, "--resume", done], _ScriptedLLM(), tmp)
             with self.assertRaises(ConfigError):
                 self._cmd(["run", "--resume", "없는-실행"], _ScriptedLLM(), tmp)
+
+
+class ResumeExtendTests(unittest.TestCase):
+    """이어서 실행 = 추가 기간(docs/decisions.md 2026-11-20). 끝난 실행을 --add / --end-at 으로 더 진행한다."""
+
+    _cmd = CliResumeTests._cmd
+    _runs = CliResumeTests._runs
+
+    def test_finished_run_extends_by_the_added_duration_or_to_an_end_clock(self):
+        from ABM.cli import EXIT_OK
+        with tempfile.TemporaryDirectory() as tmp:
+            scenario = os.path.join(tmp, "s.json")
+            with open(scenario, "w", encoding="utf-8") as f:
+                json.dump(_SCENARIO, f, ensure_ascii=False)
+            self._cmd(["run", scenario, "--quiet", "-o", os.path.join(tmp, "a.md")], _ScriptedLLM(), tmp)
+            _, runs = self._runs(tmp)
+            first = runs[0]
+            self.assertEqual(first["elapsed_minutes"], 120)
+            code, err = self._cmd(["run", "--resume", first["run_id"], "--add", "1시간", "--quiet",
+                                   "-o", os.path.join(tmp, "b.md")], _ScriptedLLM(), tmp)
+            self.assertEqual(code, EXIT_OK, err)
+            _, runs = self._runs(tmp)
+            self.assertEqual(runs[1]["elapsed_minutes"], 180)             # 원래 120분 + 추가 60분
+            self.assertEqual(json.loads(runs[1]["config_json"])["target_duration_minutes"], 120)  # 설정은 그대로
+            start = _SCENARIO["config"].get("sim_start_time", "09:00")
+            sh, sm = (int(x) for x in start.split(":"))
+            end_clock = sh * 60 + sm + 240                                 # 시작 + 240분 = 1일차 그 시각
+            hhmm = f"{end_clock // 60:02d}:{end_clock % 60:02d}"
+            code, err = self._cmd(["run", "--resume", runs[1]["run_id"], "--end-at", f"1일차 {hhmm}",
+                                   "--quiet", "-o", os.path.join(tmp, "c.md")], _ScriptedLLM(), tmp)
+            self.assertEqual(code, EXIT_OK, err)
+            _, runs = self._runs(tmp)
+            self.assertEqual(runs[2]["elapsed_minutes"], 240)
+
+    def test_parse_add(self):
+        from ABM.cli import ConfigError, _parse_add
+        self.assertEqual([_parse_add(x) for x in ("90", "90분", "12시간", "1일", "2주", "3d")],
+                         [90, 90, 720, 1440, 20160, 4320])
+        for bad in ("", "0일", "1년", "일"):
+            with self.subTest(bad=bad), self.assertRaises(ConfigError):
+                _parse_add(bad)
 
 
 class ResumeStateCarryTests(unittest.TestCase):
@@ -229,8 +279,13 @@ class ResumeStateCarryTests(unittest.TestCase):
         db.create_run(rid, None, "t", cfg.model_dump_json(),
                       start_wave=(row["start_wave"] + row["total_waves"]) if row else 0,
                       resumed_from=prior)
+        # 재개는 연장 조건으로만 끝난다 — 여기서는 원래 종료 시점까지(--to-original-end 와 같다).
+        from ABM.simulation.extend import original_end, resolve_extension
+        sh, sm = (int(x) for x in cfg.sim_start_time.split(":"))
+        ext = resolve_extension(row["elapsed_minutes"] or 0, sh * 60 + sm, to_original_end=True,
+                                original=original_end(cfg)) if prior else None
         res = run_config(cfg, llm=llm or _ScriptedLLM(), log_dir=os.path.join(tmp, rid),
-                         db=db, sim_id=rid, resume_from=prior)
+                         db=db, sim_id=rid, resume_from=prior, extend=ext)
         _finish_db_run(db, rid, res.sim, "done")
         return res
 

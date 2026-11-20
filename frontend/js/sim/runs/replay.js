@@ -13,6 +13,7 @@ import { initD3Graph, refreshInfectionStyles } from '../graph/d3.js';
 import { initLocationMap, updateAgentInfectionOnMap, setMeetingIntentOnMap } from '../map/d3.js';
 import { updateScenarioLabel } from '../views.js';
 import { connectSSE } from '../run/sse.js';
+import { openExtendDialog, originalEndOf } from '../run/extend-dialog.js';
 import { exportRunMarkdown } from '../export/markdown.js';
 import { openInterviewPanel, isInterviewable, closeInterviewPanel } from './interview.js';
 
@@ -238,9 +239,18 @@ export async function openRunReplay(runId, runNum) {
   const resumeBtn = document.getElementById('sim-replay-resume-btn');
   if (resumeBtn && parsedConfig) {
     resumeBtn.addEventListener('click', async () => {
+      // 연장 조건 — 원래 시나리오의 종료 조건은 다시 쓰지 않는다(docs/decisions.md 2026-11-20).
+      const extend = await openExtendDialog({
+        currentElapsed: Number.isFinite(run.elapsed_minutes) ? run.elapsed_minutes : null,
+        startTime: parsedConfig.sim_start_time || '09:00',
+        originalEnd: originalEndOf(parsedConfig),
+      });
+      if (!extend) return;
       resumeBtn.disabled = true;
       resumeBtn.textContent = '복원 중...';
-      const res = await fetch(`/api/simulation/resume/${encodeURIComponent(runId)}`, { method: 'POST' });
+      const res = await fetch(`/api/simulation/resume/${encodeURIComponent(runId)}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(extend),
+      });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         alert(`재개 실패: ${err.detail || '서버 오류'}`);

@@ -2,7 +2,7 @@
 // 시간 모드(고정/가변) 토글과 가변 시간 카테고리 · idle 스케줄 에디터.
 
 import { sim, esc, DEFAULT_TIME_CATEGORIES, DEFAULT_IDLE_MINUTES_SCHEDULE } from '../state.js';
-import { updateTargetDurationUI } from './target-duration.js';
+import { updateEndConditionUI } from './end-condition.js';
 import { updateSectionBadges } from './sections.js';
 
 // ── 가변 시간 모드 UI 연동 ────────────────────────────────────────────────────
@@ -176,7 +176,7 @@ export function initTimeModeToggle() {
     sim.time_mode = sel.value === 'variable' ? 'variable' : 'fixed';
     updateVariableTimeUI(sim.time_mode);
     // 'fixed' + wave당 시간 0 조합에서만 목표 기간이 비활성이므로 모드 전환 시 함께 갱신한다.
-    updateTargetDurationUI();
+    updateEndConditionUI();
     updateSectionBadges(sim);   // 접힌 섹션 헤더/네비 뱃지("가변"/"N분/wave")를 즉시 갱신
   };
 }

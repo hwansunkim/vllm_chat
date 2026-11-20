@@ -60,6 +60,7 @@ def run_config(
     on_event:     Callable[[str, dict], None] | None = None,
     on_sim_ready: Callable[[Any], None] | None   = None,
     resume_from: str | None = None,
+    extend=None,
 ) -> RunResult:
     """``SimStartConfig`` 를 실행하고 결과를 모아 돌려준다.
 
@@ -91,6 +92,9 @@ def run_config(
     on_sim_ready
         ``Simulation`` 생성 직후 · ``run()`` 시작 **전에** 그 객체로 한 번 호출된다.
         lifecycle 이 ``_sim`` 전역을 채우는 자리라 순서가 곧 GUI 동작이다.
+    resume_from / extend
+        재개할 실행 id 와 그 연장 조건(``ABM/simulation/extend.py::Extension``, ``resolve_extension`` 결과).
+        재개에서는 시나리오의 목표 기간·종료 시각을 다시 적용하지 않고 이 조건만 쓴다. None 이면 max_waves 까지.
     """
     from ..agent import Agent
     from . import Simulation
@@ -111,10 +115,11 @@ def run_config(
                       output_format_template=cfg.effective_output_format_override())
         for a in cfg.agents
     }
-    if prior and cfg.target_duration_minutes and (prior.get("elapsed_minutes") or 0) >= cfg.target_duration_minutes:
-        raise ValueError("Saved run has already reached the target duration")
-    if prior and cfg.end_elapsed_minutes() and (prior.get("elapsed_minutes") or 0) >= cfg.end_elapsed_minutes():
-        raise ValueError("Saved run has already reached the end time")
+    from .extend import Extension
+    extend = extend or Extension()
+    if prior and extend.end_estimate(prior.get("elapsed_minutes") or 0) is not None \
+            and (prior.get("elapsed_minutes") or 0) >= extend.end_estimate(prior.get("elapsed_minutes") or 0):
+        raise ValueError("The extension end has already passed")
     if prior:
         from ..memory_compressor import build_memory_block
         # 구조화 기억을 새 run 으로 이어받는다 — 새 run 의 압축·다음 재개도 이전 기억을 본다.
@@ -237,9 +242,10 @@ def run_config(
             events=[e.model_dump() for e in cfg.events if not prior or e.at_time],
             resume_wave=json.loads(prior["pending_wave_json"]) if prior and prior.get("pending_wave_json") else None,
             starvation_waves=cfg.starvation_waves,
-            target_duration_minutes=(cfg.target_duration_minutes - (prior.get("elapsed_minutes") or 0)) if prior and cfg.target_duration_minutes else cfg.target_duration_minutes,
+            # 재개는 연장 조건(extend)만 쓴다 — 원래 종료 조건은 다시 적용하지 않는다.
+            target_duration_minutes=extend.target_minutes if prior else cfg.target_duration_minutes,
             timed_events_state=json.loads(prior["timed_events_json"]) if prior and prior.get("timed_events_json") else None,
-            end_elapsed_minutes=cfg.end_elapsed_minutes(),
+            end_elapsed_minutes=extend.end_elapsed if prior else cfg.end_elapsed_minutes(),
         )
     finally:
         sim.__dict__.pop("_emit", None)

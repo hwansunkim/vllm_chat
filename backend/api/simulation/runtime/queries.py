@@ -4,8 +4,13 @@
 """
 from __future__ import annotations
 
+import json
+
 from fastapi import APIRouter, HTTPException
 
+from ABM.simulation.extend import original_end_elapsed
+
+from ..schemas import SimStartConfig
 from ..state import _sim
 
 
@@ -16,10 +21,31 @@ router = APIRouter()
 
 @router.get("/status")
 def get_status():
+    # elapsed_minutes: 메모리의 실행이 지금까지 흐른 시뮬레이션 시간(분, 시작부터). 이어서 실행 창이
+    # "현재 N일차 HH:MM → 종료 …" 안내를 그리는 데 쓴다. 실행 객체가 없으면 None.
+    # sim_start_time / original_end_elapsed: 그 실행의 설정 스냅샷(config_json) 기준 — 설정 화면에서 편집 중인
+    # 값이 아니다(Codex 리뷰 2026-11-20 P2). 이어서 실행 창의 "원래 종료 시점까지" 안내용.
+    sim_obj = _sim.get("sim_obj")
+    elapsed = start_time = orig = None
+    try:
+        elapsed = sim_obj._current_elapsed_minutes() if sim_obj is not None else None
+    except Exception:
+        elapsed = None
+    if sim_obj is not None:
+        try:
+            cfg = SimStartConfig(**json.loads(_sim.get("config_json") or "{}"))
+            start_time = cfg.sim_start_time
+            orig = original_end_elapsed(cfg)
+        except Exception:
+            m = getattr(sim_obj, "_sim_start_minutes", None)
+            start_time = f"{m // 60:02d}:{m % 60:02d}" if isinstance(m, int) else None
     return {
         "status":     _sim["status"],
         "log_count":  len(_sim["shared_log"]),
         "edge_count": len(_sim["edges"]),
+        "elapsed_minutes":      elapsed,
+        "sim_start_time":       start_time,
+        "original_end_elapsed": orig,
     }
 
 

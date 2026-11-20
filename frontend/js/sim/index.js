@@ -21,7 +21,7 @@ import {
   newScenario, applyScenario,
   exportScenarioFile, importScenarioFile,
 } from './scenarios.js';
-import { addLocationNode, addTimeCategory, initTimeModeToggle, initTargetDurationUI, initEndClockUI,
+import { addLocationNode, addTimeCategory, initTimeModeToggle, initEndConditionUI,
          initTimeEstimationModeToggle, initPerceptionModeToggle, addSymptomStage,
          initMemoryTimeAnchorToggle,
          addStateCategory, resetStateCategoriesToDefault } from './settings/page.js';
@@ -82,8 +82,7 @@ export function initSimulationEvents() {
   initTimeEstimationModeToggle();
   initPerceptionModeToggle();
   initMemoryTimeAnchorToggle();
-  initTargetDurationUI();
-  initEndClockUI();
+  initEndConditionUI();
 
   // 설정 페이지 레이아웃 — 섹션 아코디언 + 네비 레일, auto-grow textarea, 확대 오버레이.
   initSettingsSections();

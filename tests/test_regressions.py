@@ -5039,7 +5039,7 @@ class ResumeContinueWaveBaseTests(unittest.TestCase):
 
     # ── /resume 엔드포인트 (의존성 stub) ──────────────────────────────────────
 
-    def _run_resume(self, run_row, *, snapshots=None, states=None):
+    def _run_resume(self, run_row, *, snapshots=None, states=None, req=None):
         """stub 의존성으로 resume_simulation 을 돌리고 (응답, 기록된 호출)을 반환."""
         from unittest import mock
         import ABM.agent as abm_agent
@@ -5096,7 +5096,7 @@ class ResumeContinueWaveBaseTests(unittest.TestCase):
              mock.patch.object(abm_simulation, "Simulation", FakeSim), \
              mock.patch.object(abm_db, "SimDB", lambda *a, **k: fake_db), \
              mock.patch.object(abm_mc, "build_memory_block", lambda *a, **k: None):
-            resp = resume_mod.resume_simulation("prev-run")
+            resp = resume_mod.resume_simulation("prev-run", req)
             t = sim_runtime._sim.get("thread")
             if t is not None:
                 t.join(timeout=5)
@@ -5148,6 +5148,150 @@ class ResumeContinueWaveBaseTests(unittest.TestCase):
         self.assertEqual(replay.count("await restoreInfectionBadges(runId, data.infection);"), 2)   # /load·/resume
         load_src = (root / "backend/api/simulation/runtime/load.py").read_text(encoding="utf-8")
         self.assertIn("infection_badge_snapshot(sim_obj._agent_infection)", load_src)
+
+    # ── 이어서 실행 = 추가 기간 (docs/decisions.md 2026-11-20) ──────────────────
+
+    def test_resume_extends_by_request_not_by_the_original_end(self):
+        from backend.api.simulation.schemas import ResumeRequest
+        cfg = self._cfg(sim_start_time="05:50", target_duration_minutes=10080,
+                        sim_end_day=7, sim_end_time="24:00")
+        row = self._run_row(cfg)
+        row["elapsed_minutes"] = 9730                                  # 7일차 24:00 에 끝난 실행
+        _, calls = self._run_resume(row, req=ResumeRequest(target_duration_minutes=1440))
+        kw = calls["run"]["kwargs"]
+        # 추가 기간은 상대 기간(닿는 wave 까지)으로 — 원래 목표 기간·종료 시각은 다시 적용하지 않는다.
+        self.assertEqual((kw["target_duration_minutes"], kw["end_elapsed_minutes"]), (1440, None))
+        _, calls = self._run_resume(row, req=ResumeRequest(sim_end_day=9, sim_end_time="12:00"))
+        kw = calls["run"]["kwargs"]
+        self.assertEqual((kw["target_duration_minutes"], kw["end_elapsed_minutes"]), (None, 8 * 1440 + 720 - 350))
+        _, calls = self._run_resume(row)                                  # 본문 없음 = max_waves 까지
+        kw = calls["run"]["kwargs"]
+        self.assertEqual((kw["target_duration_minutes"], kw["end_elapsed_minutes"]), (None, None))
+
+    def test_resume_to_original_end_recovers_an_interrupted_run_and_rejects_a_finished_one(self):
+        from fastapi import HTTPException
+        from backend.api.simulation.schemas import ResumeRequest
+        cfg = self._cfg(sim_start_time="05:50", sim_end_day=7, sim_end_time="24:00")
+        row = self._run_row(cfg)
+        row["elapsed_minutes"] = 4000                                   # 중간에 끊긴 실행
+        _, calls = self._run_resume(row, req=ResumeRequest(to_original_end=True))
+        self.assertEqual(calls["run"]["kwargs"]["end_elapsed_minutes"], 9730)   # 원래 조건이 종료 시각 → 절대
+        dur = self._run_row(self._cfg(target_duration_minutes=10080))
+        dur["elapsed_minutes"] = 4000
+        _, calls = self._run_resume(dur, req=ResumeRequest(to_original_end=True))
+        kw = calls["run"]["kwargs"]                                       # 원래 조건이 기간 → 남은 분(상대)
+        self.assertEqual((kw["target_duration_minutes"], kw["end_elapsed_minutes"]), (6080, None))
+        row["elapsed_minutes"] = 9730
+        sim_runtime._sim["run_sim_id"] = "previous-run"
+        with self.assertRaises(HTTPException) as cm:
+            self._run_resume(row, req=ResumeRequest(to_original_end=True))
+        self.assertEqual(cm.exception.status_code, 400)
+        self.assertEqual(sim_runtime._sim["status"], "idle")             # 낙관적 상태 전환을 되돌린다
+        self.assertIsNone(sim_runtime._sim["run_sim_id"])                 # 거부된 요청의 새 ID 가 남지 않는다(Codex P2)
+
+    def test_extension_fields_allow_only_one_condition(self):
+        from pydantic import ValidationError
+        from backend.api.simulation.schemas import ResumeRequest, SimContinueConfig
+        for bad in ({"target_duration_minutes": 60, "to_original_end": True},
+                    {"target_duration_minutes": 60, "sim_end_day": 2, "sim_end_time": "10:00"},
+                    {"sim_end_day": 2}, {"sim_end_day": 2, "sim_end_time": "25:00"}):
+            with self.subTest(bad=bad), self.assertRaises(ValidationError):
+                ResumeRequest(**bad)
+        with self.assertRaises(ValidationError):
+            SimContinueConfig(start_agent="a", target_duration_minutes=60, to_original_end=True)
+        self.assertEqual(SimContinueConfig(start_agent="a", sim_end_day=8, sim_end_time="9:00").sim_end_time, "09:00")
+
+    def test_continue_extends_from_the_current_time(self):
+        from unittest import mock
+        from fastapi import HTTPException
+        from backend.api.simulation.runtime import lifecycle
+        from backend.api.simulation.schemas import SimContinueConfig
+        got = {}
+
+        class FakeSim:
+            _db = None
+            _sim_start_minutes = 350
+            _elapsed_minutes = 9730
+            completed_waves = 0
+            _wave_base = 100
+            _pending_wave = None
+            def _current_elapsed_minutes(self, w=None): return self._elapsed_minutes
+            def rebase_infection_anchors(self, now=None): pass
+            def run(self, *a, **k): got.update(k)
+
+        def _go(cfg):
+            got.clear()
+            sim_runtime._sim.update(status="done", sim_obj=FakeSim(), config_json=self._cfg(
+                sim_start_time="05:50", sim_end_day=7, sim_end_time="24:00").model_dump_json())
+            with mock.patch.object(lifecycle, "finalize_run", lambda *a, **k: None), \
+                 mock.patch.object(lifecycle, "swap_event_queue", lambda *a, **k: None):
+                lifecycle.continue_simulation(cfg)
+                sim_runtime._sim["thread"].join(timeout=5)
+            return got
+
+        kw = _go(SimContinueConfig(start_agent="a", target_duration_minutes=1440))
+        self.assertEqual((kw["target_duration_minutes"], kw["end_elapsed_minutes"]), (1440, None))
+        kw = _go(SimContinueConfig(start_agent="a", sim_end_day=8, sim_end_time="12:00"))
+        self.assertEqual(kw["end_elapsed_minutes"], 7 * 1440 + 720 - 350)
+        with self.assertRaises(HTTPException) as cm:                     # 원래 종료 시점은 이미 지남
+            _go(SimContinueConfig(start_agent="a", to_original_end=True))
+        self.assertEqual(cm.exception.status_code, 400)
+        self.assertEqual(sim_runtime._sim["status"], "done")              # 상태를 바꾸지 않았다
+
+    def test_status_reports_the_running_snapshot_for_the_extend_dialog(self):
+        """이어서 실행 창은 편집 중인 설정이 아니라 메모리 실행의 스냅샷을 쓴다(Codex 리뷰 2026-11-20 P2)."""
+        from backend.api.simulation.runtime.queries import get_status
+
+        class FakeSim:
+            _sim_start_minutes = 350
+            def _current_elapsed_minutes(self, w=None): return 4000
+
+        sim_runtime._sim.update(status="stopped", sim_obj=FakeSim(), config_json=self._cfg(
+            sim_start_time="05:50", sim_end_day=7, sim_end_time="24:00").model_dump_json())
+        st = get_status()
+        self.assertEqual((st["elapsed_minutes"], st["sim_start_time"], st["original_end_elapsed"]),
+                         (4000, "05:50", 9730))
+        sim_runtime._sim["sim_obj"] = None
+        st = get_status()
+        self.assertEqual((st["elapsed_minutes"], st["sim_start_time"], st["original_end_elapsed"]), (None, None, None))
+
+    def test_resolve_extension(self):
+        from ABM.simulation.extend import Extension, ExtensionError, resolve_extension as r
+        self.assertEqual(r(100, 350), Extension())
+        self.assertEqual(r(9730, 350, add_minutes=1440), Extension(target_minutes=1440))
+        self.assertEqual(r(9730, 350, end_day=8, end_time="24:00"), Extension(end_elapsed=11170))
+        self.assertEqual(r(4000, 350, to_original_end=True, original=(9730, None)), Extension(end_elapsed=9730))
+        self.assertEqual(r(4000, 350, to_original_end=True, original=(None, 10080)), Extension(target_minutes=6080))
+        for kw in ({"end_day": 7, "end_time": "24:00"},                   # 이미 지남(= 지금)
+                   {"to_original_end": True},
+                   {"to_original_end": True, "original": (None, 9000)},  # 기간도 이미 지남
+                   {"add_minutes": 10, "to_original_end": True, "original": (9999, None)},
+                   {"end_day": 8}):
+            with self.subTest(kw=kw), self.assertRaises(ExtensionError):
+                r(9730, 350, **kw)
+
+    def test_fixed_mode_added_duration_reaches_the_next_wave_but_end_clock_does_not_overshoot(self):
+        """고정 모드: 추가 기간은 닿는 wave 까지, 종료 시각은 넘지 않음(Codex 리뷰 2026-11-20 P1)."""
+        import tempfile as _tf
+        from ABM.agent import Agent
+        from ABM.simulation import Simulation
+        from ABM.simulation.extend import resolve_extension
+
+        def llm(messages, max_tokens=None, **kw):
+            return json.dumps({"content": "응.", "target": "all", "move_to": None}), "", {}
+
+        def go(**ext):
+            with _tf.TemporaryDirectory() as tmp:
+                agents = {"a": Agent("a", "너는 a다.", tmp, token_limit=4096)}
+                sim = Simulation(agents, [{"role": "user", "content": "x"}], tmp, llm=llm,
+                                 time_mode="fixed", time_per_wave=30, elapsed_minutes_init=120)
+                sim._emit = lambda *a: None
+                sim.run("a", max_waves=10, step_delay=0.0, **resolve_extension(120, 540, **ext).run_kwargs())
+                return sim._current_elapsed_minutes(sim.completed_waves)
+
+        self.assertEqual(go(add_minutes=10), 150)                          # 10분 추가 → 한 wave(30분)
+        self.assertEqual(go(end_day=1, end_time="11:10"), 120)             # 11:10(경과 130) → 넘지 않아 0 wave
+        self.assertEqual(go(end_day=1, end_time="11:30"), 150)
 
     def test_resume_start_wave_defaults_zero_for_legacy_rows(self):
         row = self._run_row(self._cfg(), start_wave=0, total_waves=0)

@@ -532,14 +532,13 @@
   background: #f1f5f9; color: #cbd5e1; cursor: not-allowed;
 }
 /* 목표 기간 힌트는 서버 힌트와 달리 여러 줄로 늘어날 수 있다 (예상 wave 수 경고 포함) */
-#sim-target-duration-hint { white-space: normal; }
+#sim-end-hint { white-space: normal; }
+#sim-end-hint.sim-hint-warn { color: #b45309; }
+#sim-end-hint.sim-hint-off  { color: #94a3b8; font-style: italic; }
+.sim-end-mode { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 0.9em; }
+.sim-end-mode label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; font-weight: normal; }
 .sim-end-day-unit { align-self: center; font-size: 0.85em; color: #64748b; }
 .sim-end-time { width: 5.5em; }
-#sim-end-time-hint { white-space: normal; }
-#sim-end-time-hint.sim-hint-warn { color: #b45309; }
-#sim-end-time-hint.sim-hint-off  { color: #94a3b8; font-style: italic; }
-#sim-target-duration-hint.sim-hint-warn { color: #b45309; }
-#sim-target-duration-hint.sim-hint-off  { color: #94a3b8; font-style: italic; }
 .sim-opt-note { color: #cbd5e1; font-size: 11px; }
 
 /* ── 옵션 도움말 툴팁 ───────────────────────────────────────────────────────── */
@@ -2296,3 +2295,17 @@
   border-radius: 4px; padding: 1px 5px; margin-left: 4px; white-space: nowrap;
 }
 .sim-acrd-role-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: #334155; cursor: pointer; }
+
+/* ── 이어서 실행 창 (run/extend-dialog.js) ───────────────────────────────────── */
+.sim-extend-overlay { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.45); display: flex;
+                      align-items: center; justify-content: center; z-index: 2100; }
+.sim-extend-box { background: #fff; border-radius: 10px; padding: 18px 20px; width: min(420px, calc(100vw - 32px));
+                  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.25); font-size: 14px; color: #1e293b; }
+.sim-extend-box h3 { margin: 0 0 4px; font-size: 16px; }
+.sim-extend-now { color: #64748b; font-size: 12.5px; margin-bottom: 12px; }
+.sim-extend-opt { display: flex; align-items: center; gap: 6px; padding: 6px 0; flex-wrap: wrap; }
+.sim-extend-opt input[type="number"] { width: 5em; }
+.sim-extend-opt input[type="text"] { width: 5.5em; }
+.sim-extend-hint { margin-top: 10px; font-size: 12.5px; color: #334155; min-height: 1.2em; }
+.sim-extend-hint.warn { color: #b45309; }
+.sim-extend-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
