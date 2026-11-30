@@ -675,6 +675,18 @@ class _LocationMixin:
                 lines.append("※ '문 너머'로 표시된 사람은 바로 붙은 곳에 있어 보이지 않지만, target 에 그 ID를 넣으면 "
                              "문 너머로 말이 닿습니다(행동은 보이지 않음). 나머지 사람에게 말을 걸려면 move_to로 그 "
                              "사람에게 가야 합니다.")
+                # 엔진의 `all` 문 너머 규칙(`_resolve_door_targets`, 결정 2026-11-20)을 그대로 알린다 — 같은
+                # 판정(`_same_room`)을 써서 안내와 실제 전달이 어긋나지 않게 한다. 모르면 문 너머 사람에게 할 말을
+                # `all`에 섞어 닿지 않는다(v16 case1 `800eed05` W999–1014). 결정 2026-11-30.
+                if any(self._same_room(agent_key, k) for k in self.active_agents if k != agent_key):
+                    lines.append('※ 이 자리에 다른 사람이 있어 target "all"로 한 말은 이 자리에만 들립니다. '
+                                 "문 너머 사람에게 할 말이면 그 ID를 target 에 함께 넣으세요.")
+                else:
+                    lines.append('※ 지금 이 자리에 혼자라 target "all"로 한 말은 문 너머 사람에게도 들립니다.')
+                # 행동은 문 너머로 전해지지 않는다 — 물건을 문 앞에 둔 일 등은 말로 알려야 상대가 안다
+                # (v16 case2 `a09472cf` W479–481). 결정 2026-11-30.
+                lines.append("※ 문 너머에서는 행동이 보이지 않습니다. 문 앞에 물건을 두는 등 상대가 알아야 할 일은 "
+                             "content 에 말로 알리세요.")
             else:
                 lines.append("※ 이들은 지금 다른 장소에 있어 말을 걸 수 없습니다. 대화하려면 move_to로 그 사람에게 가야 합니다.")
 
