@@ -172,9 +172,8 @@ def build_move_to_hint(*, has_location_graph: bool = False, has_zone: bool = Fal
 # 지속 시간(분)은 에이전트가 정하지 않는다 — 시간 추론(time_categories)과 같은
 # 원칙으로, LLM이 부르는 임의의 숫자를 그대로 믿지 않고 사용자가 설정한
 # state_categories의 min~max 범위에서 엔진이 무작위로 뽑는다
-# (`_StatusMixin._enter_state`). id는 `_resolve_time_category`와 같은 이유로
-# 화면에 노출되지 않는 순수 내부 키다 — LLM에게는 id와 label을 같이 보여줘
-# id로 고르게 한다.
+# (`_StatusMixin._enter_state`). LLM에게는 시나리오에 저장된 id와 label을 같이
+# 보여주고 id로 고르게 한다.
 def build_state_hint(state_categories: list[dict] | None = None) -> str:
     """`enter_state` 필드의 의미 설명. `state_categories`가 비면 빈 문자열
     (기능 자체가 꺼진 시나리오에는 동작하지 않는 필드를 광고하지 않는다)."""

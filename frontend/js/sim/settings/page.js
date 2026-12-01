@@ -18,7 +18,7 @@ import { updateVariableTimeUI, renderTimeCategories, readTimeCategories,
          normalizeTimeEstimationMode, updateTimeEstimationModeUI,
          readTimeEstimationMode, initTimeEstimationModeToggle,
          updateMemoryTimeAnchorUI, initMemoryTimeAnchorToggle } from './time-categories.js';
-import { renderStateCategories, readStateCategories, addStateCategory,
+import { renderStateCategories, readStateCategories, validateStateCategoryIds, addStateCategory,
          resetStateCategoriesToDefault } from './state-categories.js';
 import { renderSystemAgentConfig } from './system-agent.js';
 import { renderInfectionConfig, readInfectionModel, addSymptomStage } from './infection-config.js';
@@ -119,7 +119,8 @@ export function renderSettingsPage() {
   autoGrowAll(document.getElementById('sim-settings-main'));
 }
 
-export function readConfigFromUI() {
+export function readConfigFromUI({ includeStateCategories = true } = {}) {
+  if (includeStateCategories && !validateStateCategoryIds()) return false;
   sim.background             = document.getElementById('sim-background').value.trim();
   sim.start_agent            = document.getElementById('sim-start-agent').value;
   sim.max_waves              = parseInt(document.getElementById('sim-max-waves').value)    || 10;
@@ -152,7 +153,7 @@ export function readConfigFromUI() {
   const _memAnchorThr = document.getElementById('sim-mem-anchor-threshold')?.value;
   sim.memory_time_anchor_threshold_minutes = (_memAnchorThr == null || _memAnchorThr === '')
     ? 45 : Math.max(0, parseInt(_memAnchorThr) || 0);
-  sim.state_categories   = readStateCategories();
+  if (includeStateCategories) sim.state_categories = readStateCategories();
   // zone 이동 시간도 점프 상한과 같은 규칙 — 0이 유효값("기능 끔")이므로
   // `|| 기본값`을 쓰면 안 된다.
   const _travelMin = document.getElementById('sim-zone-travel-min')?.value;
@@ -186,4 +187,5 @@ export function readConfigFromUI() {
     director_note:         document.getElementById('sim-sys-director-note')?.value       || '',
   };
   sim.infection_model = readInfectionModel();
+  return true;
 }

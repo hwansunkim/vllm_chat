@@ -27,7 +27,7 @@
 // 위치·상태·이동 중 여부·동행 + 시작·끝 경과분)를 남긴 run은 그 wave를 **활성 에이전트 전원 1행씩**
 // 쓴다. 컬럼 3개 추가: acted(그 wave에 턴을 받았나) · traveling · travel_group. co_located_with는
 // 엔진 접촉 그룹(`rosterContactGroups` — infection.py::_compute_contact_groups와 같은 규칙)이다.
-// `wave_roster`가 하나도 없으면(옛 run) 예전 출력 그대로. 정의는 ABM/export/csv.py가 정본.
+// 마지막 agent_status_id에는 wave 시작 상태 ID를 쓴다. 미수집 기록은 빈칸이다.
 
 import { sim } from '../state.js';
 import { downloadFile, safeFilename, nowTag } from '../utils/download.js';
@@ -38,6 +38,7 @@ const CSV_HEADER = [
   'co_located_with', 'new_exposure',
 ];
 const ROSTER_EXTRA_HEADER = ['acted', 'traveling', 'travel_group'];
+const AGENT_STATUS_HEADER = 'agent_status_id';
 const EXPOSURE_CAUSES     = ['event', 'transmission'];   // 자연 진행·회복은 새 감염이 아니다
 const INFECTIOUS_STATUSES = ['P', 'I'];
 const CO_LOCATED_SEP      = '|';
@@ -185,14 +186,14 @@ function renderWithRoster(entries, roster, waveStart, waveEnd, waveEndElapsed, n
     if (!byWave.has(w)) byWave.set(w, []);
     byWave.get(w).push(e);
   }
-  const lines = [csvRow([...CSV_HEADER, ...ROSTER_EXTRA_HEADER])];
+  const lines = [csvRow([...CSV_HEADER, ...ROSTER_EXTRA_HEADER, AGENT_STATUS_HEADER])];
   const waves = [...new Set([...byWave.keys(), ...roster.keys()])].sort((a, b) => a - b);
   for (const w of waves) {
     const spoken = byWave.get(w) || [];
     const data = roster.get(w);
     if (!data) {
       for (const row of legacyRows(spoken, waveStart, waveEnd, waveEndElapsed, newExposure)) {
-        lines.push(csvRow([...row, true, '', '']));
+        lines.push(csvRow([...row, true, '', '', '']));
       }
       continue;
     }
@@ -219,12 +220,13 @@ function renderWithRoster(entries, roster, waveStart, waveEnd, waveEndElapsed, n
         isInt(startEl) ? startEl : '', isInt(endEl) ? endEl : '',
         [...others].sort().join(CO_LOCATED_SEP), newExposure.has(`${key}\u0000${w}`),
         acted.has(key), traveling, group.map(String).sort().join(CO_LOCATED_SEP),
+        a.agent_status_id ?? '',
       ]));
     }
     // 명단에 없는 발화자(엔진 불변식상 없어야 한다) — 버리지 않고 구형식 행으로 남긴다.
     const stray = spoken.filter(e => !listed.has(e.speaker ?? ''));
     for (const row of legacyRows(stray, waveStart, waveEnd, waveEndElapsed, newExposure)) {
-      lines.push(csvRow([...row, true, '', '']));
+      lines.push(csvRow([...row, true, '', '', '']));
     }
   }
   return lines.join('\r\n') + '\r\n';
@@ -290,7 +292,7 @@ export function buildLocationCsv(log, events) {
     if (!names.includes(who)) names.push(who);
   }
 
-  const lines = [csvRow(CSV_HEADER)];
+  const lines = [csvRow([...CSV_HEADER, AGENT_STATUS_HEADER])];
   for (const e of ordered) {
     const w = e.wave ?? 0;
     const speaker = e.speaker ?? '';
@@ -312,6 +314,7 @@ export function buildLocationCsv(log, events) {
       waveEndElapsed.get(w) ?? '',
       coLocated,
       newExposure.has(`${speaker}\u0000${w}`),                // true / false
+      '',                                                       // 상태 스냅샷 미수집
     ]));
   }
   return lines.join('\r\n') + '\r\n';

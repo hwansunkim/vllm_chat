@@ -1,10 +1,10 @@
 // frontend/js/sim/settings/state-categories.js
 // 에이전트 상태(수면·개인 용무) 카테고리 에디터 — time-categories.js와 같은 패턴.
-//
-// id는 화면에 노출되지 않는 순수 내부 키다(_resolve_state_category가 알 수 없는
-// id를 첫 행으로 폴백하는 것과 같은 이유 — 사용자는 label·min·max만 편집한다).
 
 import { sim, esc, DEFAULT_STATE_CATEGORIES } from '../state.js';
+import { expandSection } from './sections.js';
+
+const RESERVED_STATE_IDS = new Set(['sleep', 'traveling', 'none']);
 
 // "지속형"(completion_style: 'ongoing') 체크박스 안내. 백엔드
 // StateCategory.completion_style / ABM/simulation/status.py::_status_release_notice 와
@@ -28,10 +28,13 @@ export function renderStateCategories() {
   cats.forEach((cat, idx) => {
     const row = document.createElement('div');
     row.className = 'sim-time-cat-row';
-    row.dataset.idx   = String(idx);
     row.dataset.catId = cat.id;
     row.innerHTML = `
-      <input type="text" class="sim-time-cat-label" value="${esc(cat.label)}" placeholder="상태 ${idx + 1}"/>
+      <label class="sim-state-cat-id-wrap">상태 ID
+        <input type="text" class="sim-time-cat-label sim-state-cat-id" value="${esc(cat.id ?? '')}"
+               spellcheck="false" autocapitalize="off"${cat.id === 'sleep' ? ' readonly' : ''}/>
+      </label>
+      <input type="text" class="sim-time-cat-label sim-state-cat-name" value="${esc(cat.label)}" placeholder="상태 ${idx + 1}"/>
       <input type="number" class="sim-time-cat-min" value="${esc(cat.min_minutes)}" min="1" max="1440"/>
       <span class="sim-time-cat-sep">~</span>
       <input type="number" class="sim-time-cat-max" value="${esc(cat.max_minutes)}" min="1" max="1440"/>
@@ -40,19 +43,14 @@ export function renderStateCategories() {
         <input type="checkbox" class="sim-time-cat-ongoing"${cat.completion_style === 'ongoing' ? ' checked' : ''}/>
         <span>지속형</span>
       </label>
-      <button class="sim-time-cat-del" data-idx="${idx}" title="상태 삭제">×</button>`;
+      <button type="button" class="sim-time-cat-del" title="상태 삭제">×</button>`;
     container.appendChild(row);
   });
 
   container.onclick = e => {
     const del = e.target.closest('.sim-time-cat-del');
     if (!del) return;
-    // 삭제 전 편집 중인 값을 먼저 상태에 반영한다 — 아래 재렌더링이 DOM을
-    // 통째로 다시 그리므로, 저장하지 않으면 방금 고친 값이 사라진다.
-    sim.state_categories = readStateCategories();
-    const i = parseInt(del.dataset.idx);
-    sim.state_categories.splice(i, 1);
-    renderStateCategories();
+    del.closest('.sim-time-cat-row').remove();
   };
 }
 
@@ -62,8 +60,8 @@ export function readStateCategories() {
   const rows = document.querySelectorAll('#sim-state-cat-list .sim-time-cat-row');
   const result = [];
   rows.forEach((row, idx) => {
-    const id = row.dataset.catId || _newStateCatId(result.map(c => c.id));
-    const labelEl = row.querySelector('.sim-time-cat-label');
+    const id = row.querySelector('.sim-state-cat-id').value.trim();
+    const labelEl = row.querySelector('.sim-state-cat-name');
     const minEl   = row.querySelector('.sim-time-cat-min');
     const maxEl   = row.querySelector('.sim-time-cat-max');
     const ongoEl  = row.querySelector('.sim-time-cat-ongoing');
@@ -85,8 +83,35 @@ export function readStateCategories() {
   return sim.state_categories?.length ? sim.state_categories.map(c => ({ ...c })) : [];
 }
 
+export function validateStateCategoryIds() {
+  const inputs = document.querySelectorAll('#sim-state-cat-list .sim-state-cat-id');
+  const seen = new Set();
+  for (const input of inputs) {
+    const id = input.value.trim();
+    const originalId = input.closest('.sim-time-cat-row').dataset.catId;
+    let message = '';
+    if (!id) {
+      message = '상태 ID를 입력하세요.';
+    } else if (seen.has(id)) {
+      message = `상태 ID가 중복됩니다. (${id})`;
+    } else if (id !== originalId && RESERVED_STATE_IDS.has(id)) {
+      message = `시스템에서 사용하는 상태 ID입니다. (${id})`;
+    } else if (id !== originalId && !/^[a-z][a-z0-9_]*$/.test(id)) {
+      message = '상태 ID는 영문 소문자로 시작하고 소문자, 숫자, 밑줄만 사용하세요.';
+    }
+    if (message) {
+      expandSection('agent-state');
+      alert(message);
+      input.focus();
+      return false;
+    }
+    seen.add(id);
+  }
+  return true;
+}
+
 function _newStateCatId(existingIds) {
-  const taken = new Set(existingIds || (sim.state_categories || []).map(c => c.id));
+  const taken = new Set(existingIds);
   let n = taken.size + 1;
   while (taken.has(`custom_${n}`)) n++;
   return `custom_${n}`;
@@ -94,6 +119,7 @@ function _newStateCatId(existingIds) {
 
 // 가변 상태 "+ 상태 추가" 버튼
 export function addStateCategory() {
+  if (!validateStateCategoryIds()) return;
   sim.state_categories = readStateCategories();
   sim.state_categories.push({
     id: _newStateCatId(sim.state_categories.map(c => c.id)),
@@ -103,6 +129,7 @@ export function addStateCategory() {
     completion_style: 'completive',   // 기본 = 완결형(기존 문구). 지속형은 사용자가 체크.
   });
   renderStateCategories();
+  document.querySelector('#sim-state-cat-list .sim-time-cat-row:last-child .sim-state-cat-id')?.select();
 }
 
 // "기본값으로 복원" — 처음 켜는 사용자를 위한 지름길(빈 목록에서 시작하면

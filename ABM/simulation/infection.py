@@ -429,13 +429,15 @@ class _InfectionMixin:
         frontend/js/sim/export/csv.js)와 β 재계산 도구(ABM/tools/rebeta.py)가 추론 없이 엔진과
         같은 접촉을 재구성하게 한다. 감염 모델이 꺼져 있어도 만든다(상태는 전부 S).
         항목: agent · location(raw, 이동 중이면 목적지) · is_exterior · status(wave 시작 S/E/P/I/R) ·
-        traveling · travel_group(이동 중일 때만 — 함께 이동하는 사람 전원, 자신 포함).
+        traveling · travel_group(이동 중일 때만 — 함께 이동하는 사람 전원, 자신 포함) ·
+        agent_status_id(활성 상태 ID. 상태가 없으면 none).
         """
         start = self._current_elapsed_minutes(run_wave)
         agents = []
         for key in sorted(self.active_agents):
             loc = self._agent_location.get(key, "") or ""
             group = self._travel_group_of(key, start)
+            active_status = self._agent_active_status(key, start)
             item = {
                 "agent":       key,
                 "location":    loc,
@@ -443,6 +445,7 @@ class _InfectionMixin:
                 "status":      (self._agent_infection.get(key) or {}).get("status", _S)
                                if self._infection_enabled else _S,
                 "traveling":   group is not None,
+                "agent_status_id": active_status["state"] if active_status else "none",
             }
             if group is not None:
                 item["travel_group"] = list(group)

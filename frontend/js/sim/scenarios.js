@@ -53,7 +53,7 @@ export async function loadScenarios() {
 }
 
 export async function saveScenario() {
-  readConfigFromUI();
+  if (!readConfigFromUI()) return;
   const nameEl = document.getElementById('sim-scenario-name');
   const name   = nameEl.value.trim();
   if (!name) { nameEl.focus(); nameEl.style.borderColor = '#ef4444'; return; }
@@ -287,7 +287,7 @@ export function applyScenario(s) {
 // ── File export/import (백엔드 호출 없음, DB에는 저장하지 않음) ──────────────────
 
 export function exportScenarioFile() {
-  readConfigFromUI();
+  if (!readConfigFromUI()) return;
   const config = buildSimConfig();
   const envelope = {
     app: APP_ID,
