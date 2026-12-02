@@ -13744,7 +13744,7 @@ class LocationCsvContactColumnsTests(unittest.TestCase):
         root = Path(__file__).resolve().parent.parent.as_uri()   # file:// — Windows 경로(C:\…)는 Node ESM 이 거부
         script = (
             f"const m = await import({json.dumps(root + '/frontend/js/sim/export/csv.js')});"
-            "let s=''; process.stdin.on('data', c => s += c); process.stdin.on('end', () => {"
+            "let s=''; process.stdin.setEncoding('utf8'); process.stdin.on('data', c => s += c); process.stdin.on('end', () => {"
             " const {log, events} = JSON.parse(s); process.stdout.write(m.buildLocationCsv(log, events)); });"
         )
         # text=True 는 CRLF 를 LF 로 바꿔버리므로 바이트로 받아 그대로 비교한다.
@@ -14780,7 +14780,7 @@ class RosterCsvParityTests(unittest.TestCase):
         root = Path(__file__).resolve().parent.parent.as_uri()   # file:// — Windows 경로(C:\…)는 Node ESM 이 거부
         script = (
             f"const m = await import({json.dumps(root + '/frontend/js/sim/export/csv.js')});"
-            "let s=''; process.stdin.on('data', c => s += c); process.stdin.on('end', () => {"
+            "let s=''; process.stdin.setEncoding('utf8'); process.stdin.on('data', c => s += c); process.stdin.on('end', () => {"
             " const {log, events, legacy} = JSON.parse(s);"
             " process.stdout.write(m.buildLocationCsv(log, events) + '=====' + m.buildLocationCsv(log, legacy)); });"
         )
