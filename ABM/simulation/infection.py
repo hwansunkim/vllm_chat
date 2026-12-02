@@ -428,9 +428,10 @@ class _InfectionMixin:
         `wave_roster` 이벤트(`_emit_wave_roster`)로 영속돼 위치 이력 CSV(ABM/export/csv.py,
         frontend/js/sim/export/csv.js)와 β 재계산 도구(ABM/tools/rebeta.py)가 추론 없이 엔진과
         같은 접촉을 재구성하게 한다. 감염 모델이 꺼져 있어도 만든다(상태는 전부 S).
-        항목: agent · location(raw, 이동 중이면 목적지) · is_exterior · status(wave 시작 S/E/P/I/R) ·
-        traveling · travel_group(이동 중일 때만 — 함께 이동하는 사람 전원, 자신 포함) ·
-        agent_status_id(활성 상태 ID. 상태가 없으면 none).
+        항목: agent · location(raw, 이동 중이면 목적지) · zone(그 장소의 구역, 없으면 "") · is_exterior ·
+        status(wave 시작 S/E/P/I/R) · traveling · travel_group(이동 중일 때만 — 함께 이동하는 사람 전원,
+        자신 포함) · agent_status_id(wave 시작 시점의 활성 상태 ID. 상태가 없으면 none).
+        그 wave 동안 실제로 적용된 상태(턴 후)는 `_emit_wave_roster` 가 `agent_status_during` 으로 덧붙인다.
         """
         start = self._current_elapsed_minutes(run_wave)
         agents = []
@@ -441,6 +442,7 @@ class _InfectionMixin:
             item = {
                 "agent":       key,
                 "location":    loc,
+                "zone":        self._location_zone.get(loc, "") or "",
                 "is_exterior": loc in self._exterior_locations,
                 "status":      (self._agent_infection.get(key) or {}).get("status", _S)
                                if self._infection_enabled else _S,
@@ -461,13 +463,25 @@ class _InfectionMixin:
         """
         end = self._current_elapsed_minutes(run_wave + 1)
         start = roster["start_minutes"]
+        # 그 wave 동안 적용된 상태 = 턴 **후** 상태를 wave 시작 시각으로 본 값. 상태 시계는 턴에서 들어간
+        # 순간(wave 시작 시각)부터 돌기 때문에, wave 시작 스냅샷(`agent_status_id`)은 이번 wave 에 잠든
+        # 사람을 "깨어 있음"으로 남긴다 — 모두 잠들어 몇 시간을 건너뛰는 wave 에서 수면 시간이 통째로
+        # 빠진다(결정 2026-12-02). 만료 정리(`_expire_agent_states`)는 다음 wave 시작에만 돌므로 여기서
+        # 조회하면 이번 턴에 들어간 상태가 그대로 보인다.
+        agents = []
+        for item in roster["agents"]:
+            active = self._agent_active_status(item.get("agent"), start)
+            agents.append({**item, "agent_status_during": active["state"] if active else "none"})
+        total = self._sim_start_minutes + start
         self._emit("wave_roster", {
             "wave":                  disp_wave,
             "start_elapsed_minutes": start,
             "end_elapsed_minutes":   end,
             "start_time_str":        self._format_time_str(self._sim_start_minutes + start),
             "end_time_str":          self._format_time_str(self._sim_start_minutes + end),
-            "agents":                roster["agents"],
+            "start_day":             total // 1440 + 1,                       # 시작일 = 1일차
+            "start_clock":           f"{(total % 1440) // 60:02d}:{total % 60:02d}",
+            "agents":                agents,
         })
 
     # ── 매 wave 모델 적용 ─────────────────────────────────────────────────────

@@ -14485,6 +14485,24 @@ class RosterCsvParityTests(unittest.TestCase):
         self.assertEqual(engine, {"c": 180})
         self.assertEqual(tool, engine)
 
+    def test_status_column_is_status_in_effect_during_the_wave(self):
+        # 결정 2026-12-02: wave 1 턴에서 잠든 a 는 wave 1 행부터 sleep — 상태 시계가 그 턴(wave 시작 시각,
+        # 10:00 → 20:00까지)부터 돌기 때문이다. wave 시작 스냅샷이었다면 wave 1 이 none 으로 남아 그 wave 의
+        # 시간만큼 수면이 빠졌다(모두 잠들어 시간을 건너뛰는 wave 에서 크게 빠진다).
+        script = {"a": [{"target": "self", "enter_state": "sleep"}], "b": [{"target": "self"}, {"target": "self"}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            graph = [{"name": "거실", "connects_to": ["방1"], "zone": "집"},
+                     {"name": "방1", "connects_to": ["거실"], "zone": "집"}]
+            sim, ev = self._run(tmp, script, {"a": "방1", "b": "거실"}, waves=3, graph=graph, resume={"b": []})
+            obs, _, _, _ = self._tool(tmp, sim, ev)
+        a = [next(r for r in obs.rows[w] if r["agent"] == "a") for w in sorted(obs.rows)]
+        self.assertEqual([r["agent_status_id"] for r in a], ["none", "sleep", "sleep"])   # a 의 첫 턴은 wave 1
+        b0 = next(r for r in obs.rows[0] if r["agent"] == "b")
+        self.assertEqual((b0["agent_status_id"], b0["zone"], b0["day"], b0["clock"]), ("none", "집", "1", "09:00"))
+        roster1 = next(e["data"] for e in ev if e["event_type"] == "wave_roster" and e["data"]["wave"] == 1)
+        a_ev = next(x for x in roster1["agents"] if x["agent"] == "a")
+        self.assertEqual((a_ev["agent_status_id"], a_ev["agent_status_during"]), ("none", "sleep"))
+
     def test_escorted_sleeping_companion_counts_as_contact_during_travel(self):
         # z(I, 수면 중)를 m 이 병원으로 안고 간다(bring_along). 이동 중 m·z 는 서로만 접촉(동행), 목적지의 c 와는
         # 도착 뒤에만. m 은 출발 전 같은 방에서 이미 노출되므로, 이동 중 동행 접촉은 travel_group 으로 확인한다.
@@ -14501,7 +14519,10 @@ class RosterCsvParityTests(unittest.TestCase):
         self.assertEqual((rows1["m"]["traveling"], rows1["m"]["travel_group"], rows1["m"]["co_located_with"]),
                          ("true", "m|z", "z"))
         self.assertEqual(rows1["m"]["agent_status_id"], "traveling")
-        self.assertEqual(next(r for r in obs.rows[0] if r["agent"] == "z")["agent_status_id"], "sleep")
+        # agent_status_id 는 그 wave 동안 적용된 상태(턴 후) — z 는 wave 0 에 안겨 떠났으므로 wave 0 부터
+        # traveling 이다(출발 wave 는 위치·traveling 열이 출발지·false 인 채로 남는다 — 접촉은 wave 시작 기준).
+        z0 = next(r for r in obs.rows[0] if r["agent"] == "z")
+        self.assertEqual((z0["agent_status_id"], z0["traveling"], z0["location"]), ("traveling", "false", "거실"))
         self.assertEqual(rows1["z"]["co_located_with"], "m")
         self.assertEqual(rows1["c"]["co_located_with"], "")            # 목적지 사람은 아직 접촉 아님
         self.assertEqual(engine, {"m": 60, "c": 180})
@@ -14724,10 +14745,11 @@ class RosterCsvParityTests(unittest.TestCase):
              "infection_status": "S", "elapsed_minutes": 120},   # 명단에 없는 발화자(방어 경로)
         ]
         agents1 = [
-            {"agent": "a", "location": "거실", "is_exterior": False, "status": "I", "traveling": False,
-             "agent_status_id": "none"},
-            {"agent": "b", "location": "거실", "is_exterior": False, "status": "E", "traveling": False,
-             "agent_status_id": "online_class"},
+            {"agent": "a", "location": "거실", "zone": "집", "is_exterior": False, "status": "I",
+             "traveling": False, "agent_status_id": "none", "agent_status_during": "none"},
+            # wave 시작 스냅샷(agent_status_id)은 CSV 에 쓰지 않는다 — 그 wave 에 적용된 상태(during)만.
+            {"agent": "b", "location": "거실", "zone": "집", "is_exterior": False, "status": "E",
+             "traveling": False, "agent_status_id": "none", "agent_status_during": "online_class"},
             {"agent": "f", "location": "", "is_exterior": False, "status": "S", "traveling": False},
             {"agent": "m", "location": "진료실", "is_exterior": False, "status": "S", "traveling": True,
              "travel_group": ["z", "m"]},
@@ -14743,11 +14765,14 @@ class RosterCsvParityTests(unittest.TestCase):
             {"event_type": "time_jump", "wave": 0, "data": {"end_time_str": "t1", "end_elapsed_minutes": 60}},
             {"event_type": "wave_roster", "wave": 1, "data": {
                 "wave": 1, "start_elapsed_minutes": 60, "end_elapsed_minutes": 120,
-                "start_time_str": "t1", "end_time_str": "t2", "agents": agents1}},
+                "start_time_str": "t1", "end_time_str": "t2", "start_day": 2, "start_clock": "00:30",
+                "agents": agents1}},
             {"event_type": "wave_roster", "wave": 2, "data": {
                 "wave": 2, "start_elapsed_minutes": 120, "end_elapsed_minutes": 120,
                 "start_time_str": "t2", "end_time_str": "t2", "agents": agents2}},
             {"event_type": "infection_update", "wave": 1, "data": {"agent": "f", "cause": "transmission"}},
+            {"event_type": "infection_update", "wave": 0, "data": {"agent": "a", "cause": "event"}},
+            {"event_type": "infection_update", "wave": 1, "data": {"agent": "b", "cause": "progression"}},
             {"event_type": "move_intent", "wave": 1, "data": {}},
         ]
         py = render_location_csv(log, events)
@@ -14770,9 +14795,18 @@ class RosterCsvParityTests(unittest.TestCase):
         self.assertEqual(js_legacy, legacy_only)
         rows = _csv_rows(py)
         by = {(r[0], r[3]): dict(zip(rows[0], r)) for r in rows[1:]}
-        self.assertEqual(rows[0][-4:], ["acted", "traveling", "travel_group", "agent_status_id"])
-        self.assertEqual(len(_csv_rows(legacy_only)[0]), 13)
+        self.assertEqual(rows[0][-8:], ["acted", "traveling", "travel_group", "agent_status_id",
+                                        "zone", "day", "clock", "exposure_cause"])
+        self.assertEqual(len(_csv_rows(legacy_only)[0]), 17)
         self.assertEqual(by[("0", "b")]["agent_status_id"], "")
+        self.assertEqual([by[("1", "a")][k] for k in ("zone", "day", "clock")], ["집", "2", "00:30"])
+        self.assertEqual([by[("1", "o")][k] for k in ("zone", "day", "clock")], ["", "2", "00:30"])  # 구역 없음
+        self.assertEqual([by[("0", "a")][k] for k in ("zone", "day", "clock")], ["", "", ""])        # 구형식 행
+        self.assertEqual(by[("0", "a")]["exposure_cause"], "event")          # 최초 감염자 — 구형식 행에도
+        self.assertEqual(by[("1", "f")]["exposure_cause"], "transmission")
+        self.assertEqual(by[("1", "b")]["exposure_cause"], "")               # 자연 진행은 새 감염 아님
+        legacy_by = {(r[0], r[3]): r for r in _csv_rows(legacy_only)[1:]}
+        self.assertEqual(legacy_by[("0", "a")][-1], "event")
         self.assertEqual(by[("1", "a")]["agent_status_id"], "none")
         self.assertEqual(by[("1", "b")]["agent_status_id"], "online_class")
         self.assertEqual(by[("1", "f")]["agent_status_id"], "")
@@ -15116,16 +15150,17 @@ class LocationCsvTests(unittest.TestCase):
                                    "agent", "location", "is_exterior",
                                    "infection_status", "is_infectious",
                                    "elapsed_minutes_start", "elapsed_minutes_end",
-                                   "co_located_with", "new_exposure", "agent_status_id"])
+                                   "co_located_with", "new_exposure", "agent_status_id",
+                                   "zone", "day", "clock", "exposure_cause"])
         self.assertEqual(len(rows), 4)                      # 헤더 + 발화 3개 (배경 제외)
         # 기존 6개 컬럼은 그대로(회귀) — 감염·경과분 필드가 없는 로그라 새 컬럼은 빈 값/false.
         self.assertEqual(rows[1], ["0", "월 09:00", "월 09:30", "a", "안방", "false",
-                                   "", "", "", "", "", "false", ""])
+                                   "", "", "", "", "", "false", "", "", "", "", ""])
         self.assertEqual(rows[2], ["0", "월 09:00", "월 09:30", "b", "부엌", "false",
-                                   "", "", "", "", "", "false", ""])
+                                   "", "", "", "", "", "false", "", "", "", "", ""])
         # 마지막 wave 는 time_jump 가 없으면 종료 시각을 알 수 없다 → 빈칸
         self.assertEqual(rows[3], ["1", "월 09:30", "", "a", "현관", "true",
-                                   "", "", "", "", "", "false", ""])
+                                   "", "", "", "", "", "false", "", "", "", "", ""])
 
     def test_crlf_line_endings_including_the_last_line(self):
         text = self._render()
@@ -15184,8 +15219,8 @@ class LocationCsvTests(unittest.TestCase):
             {"speaker": "b", "wave": 0, "location": None, "is_exterior": None,
              "time_str": None},
         ]))
-        self.assertEqual(rows[1], ["0", "", "", "a", "", "", "", "", "", "", "", "false", ""])
-        self.assertEqual(rows[2], ["0", "", "", "b", "", "", "", "", "", "", "", "false", ""])
+        self.assertEqual(rows[1], ["0", "", "", "a", "", "", "", "", "", "", "", "false", "", "", "", "", ""])
+        self.assertEqual(rows[2], ["0", "", "", "b", "", "", "", "", "", "", "", "false", "", "", "", "", ""])
 
     def test_missing_wave_defaults_to_zero(self):
         rows = _csv_rows(self._render(log=[{"speaker": "a"}]))
@@ -15222,7 +15257,7 @@ class LocationCsvTests(unittest.TestCase):
         from ABM.export.csv import render_location_csv
         header = ("wave,wave_start_time,wave_end_time,agent,location,is_exterior,"
                   "infection_status,is_infectious,elapsed_minutes_start,elapsed_minutes_end,"
-                  "co_located_with,new_exposure,agent_status_id\r\n")
+                  "co_located_with,new_exposure,agent_status_id,zone,day,clock,exposure_cause\r\n")
         self.assertEqual(render_location_csv([], []), header)
         self.assertEqual(render_location_csv(None), header)
 
@@ -15238,8 +15273,10 @@ class LocationCsvTests(unittest.TestCase):
         # 명단 형식(엔진 wave_roster) — wave 마다 활성 에이전트 전원 1행, 턴을 받은 행은 acted=true.
         rosters = [e for e in result.events if e["event_type"] == "wave_roster"]
         self.assertEqual(len(rows) - 1, sum(len(e["data"]["agents"]) for e in rosters))
-        self.assertEqual(rows[0][-4:], ["acted", "traveling", "travel_group", "agent_status_id"])
-        self.assertEqual({r[-1] for r in rows[1:]}, {"none"})
+        self.assertEqual(rows[0][-8:], ["acted", "traveling", "travel_group", "agent_status_id",
+                                        "zone", "day", "clock", "exposure_cause"])
+        self.assertEqual({r[-5] for r in rows[1:]}, {"none"})
+        self.assertTrue(all(r[-3] == "1" and re.fullmatch(r"\d\d:\d\d", r[-2]) for r in rows[1:]))  # day·clock
         self.assertEqual(sum(r[12] == "true" for r in rows[1:]), len(turns))
         self.assertEqual(len(turns), 5)
         # 엔진이 실어준 위치 컬럼이 실제로 채워진다. `location` 은 그 wave 의 이동이

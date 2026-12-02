@@ -27,7 +27,10 @@
 // 위치·상태·이동 중 여부·동행 + 시작·끝 경과분)를 남긴 run은 그 wave를 **활성 에이전트 전원 1행씩**
 // 쓴다. 컬럼 3개 추가: acted(그 wave에 턴을 받았나) · traveling · travel_group. co_located_with는
 // 엔진 접촉 그룹(`rosterContactGroups` — infection.py::_compute_contact_groups와 같은 규칙)이다.
-// 마지막 agent_status_id에는 wave 시작 상태 ID를 쓴다. 미수집 기록은 빈칸이다.
+// 끝의 다섯 열(2026-12-02, ABM/export/csv.py 모듈 설명이 정본):
+//   agent_status_id — 그 wave 동안 적용된 상태(턴 후, 엔진 agent_status_during). 미수집 기록은 빈칸.
+//   zone — location 의 구역(없으면 빈칸) · day, clock — wave 시작 일차·HH:MM ·
+//   exposure_cause — new_exposure 의 원인(event | transmission), 아니면 빈칸.
 
 import { sim } from '../state.js';
 import { downloadFile, safeFilename, nowTag } from '../utils/download.js';
@@ -38,7 +41,7 @@ const CSV_HEADER = [
   'co_located_with', 'new_exposure',
 ];
 const ROSTER_EXTRA_HEADER = ['acted', 'traveling', 'travel_group'];
-const AGENT_STATUS_HEADER = 'agent_status_id';
+const TAIL_HEADER = ['agent_status_id', 'zone', 'day', 'clock', 'exposure_cause'];
 const EXPOSURE_CAUSES     = ['event', 'transmission'];   // 자연 진행·회복은 새 감염이 아니다
 const INFECTIOUS_STATUSES = ['P', 'I'];
 const CO_LOCATED_SEP      = '|';
@@ -90,15 +93,15 @@ function buildWaveEndElapsedMap(events) {
   return map;
 }
 
-/** `infection_update` 중 새 감염(cause ∈ event/transmission) → Set of "agent\u0000wave". */
+/** 새 감염 → Map(`agent\0wave` → cause). `.has()`는 new_exposure, 값은 exposure_cause 열. */
 function buildNewExposureSet(events) {
-  const set = new Set();
+  const set = new Map();
   for (const evt of (events || [])) {
     if (!evt || typeof evt !== 'object' || evt.event_type !== 'infection_update') continue;
     const d = evt.data;
     if (!d || typeof d !== 'object' || !EXPOSURE_CAUSES.includes(d.cause)) continue;
     if (typeof d.agent !== 'string' || !d.agent) continue;
-    set.add(`${d.agent}\u0000${evt.wave ?? 0}`);
+    set.set(`${d.agent}\u0000${evt.wave ?? 0}`, d.cause);
   }
   return set;
 }
@@ -186,14 +189,16 @@ function renderWithRoster(entries, roster, waveStart, waveEnd, waveEndElapsed, n
     if (!byWave.has(w)) byWave.set(w, []);
     byWave.get(w).push(e);
   }
-  const lines = [csvRow([...CSV_HEADER, ...ROSTER_EXTRA_HEADER, AGENT_STATUS_HEADER])];
+  const lines = [csvRow([...CSV_HEADER, ...ROSTER_EXTRA_HEADER, ...TAIL_HEADER])];
+  // 구형식 행(기본 12열): acted=true, 이동 2열 빈칸, 끝 다섯 열은 원인만(row[3]=agent, row[0]=wave).
+  const legacyTail = row => [...row, true, '', '', '', '', '', '', newExposure.get(`${row[3]}\u0000${row[0]}`) ?? ''];
   const waves = [...new Set([...byWave.keys(), ...roster.keys()])].sort((a, b) => a - b);
   for (const w of waves) {
     const spoken = byWave.get(w) || [];
     const data = roster.get(w);
     if (!data) {
       for (const row of legacyRows(spoken, waveStart, waveEnd, waveEndElapsed, newExposure)) {
-        lines.push(csvRow([...row, true, '', '', '']));
+        lines.push(csvRow(legacyTail(row)));
       }
       continue;
     }
@@ -204,6 +209,8 @@ function renderWithRoster(entries, roster, waveStart, waveEnd, waveEndElapsed, n
     const endEl = data.end_elapsed_minutes;
     const startStr = typeof data.start_time_str === 'string' ? data.start_time_str : '';
     const endStr = typeof data.end_time_str === 'string' ? data.end_time_str : '';
+    const day = isInt(data.start_day) ? data.start_day : '';
+    const clock = typeof data.start_clock === 'string' ? data.start_clock : '';
     const listed = new Set();
     for (const a of agents) {
       const key = a.agent || '';
@@ -220,13 +227,15 @@ function renderWithRoster(entries, roster, waveStart, waveEnd, waveEndElapsed, n
         isInt(startEl) ? startEl : '', isInt(endEl) ? endEl : '',
         [...others].sort().join(CO_LOCATED_SEP), newExposure.has(`${key}\u0000${w}`),
         acted.has(key), traveling, group.map(String).sort().join(CO_LOCATED_SEP),
-        a.agent_status_id ?? '',
+        a.agent_status_during ?? '',                          // 12-02 이전 기록 → 빈칸
+        a.zone ?? '', day, clock,
+        newExposure.get(`${key}\u0000${w}`) ?? '',
       ]));
     }
     // 명단에 없는 발화자(엔진 불변식상 없어야 한다) — 버리지 않고 구형식 행으로 남긴다.
     const stray = spoken.filter(e => !listed.has(e.speaker ?? ''));
     for (const row of legacyRows(stray, waveStart, waveEnd, waveEndElapsed, newExposure)) {
-      lines.push(csvRow([...row, true, '', '', '']));
+      lines.push(csvRow(legacyTail(row)));
     }
   }
   return lines.join('\r\n') + '\r\n';
@@ -292,7 +301,7 @@ export function buildLocationCsv(log, events) {
     if (!names.includes(who)) names.push(who);
   }
 
-  const lines = [csvRow([...CSV_HEADER, AGENT_STATUS_HEADER])];
+  const lines = [csvRow([...CSV_HEADER, ...TAIL_HEADER])];
   for (const e of ordered) {
     const w = e.wave ?? 0;
     const speaker = e.speaker ?? '';
@@ -314,7 +323,8 @@ export function buildLocationCsv(log, events) {
       waveEndElapsed.get(w) ?? '',
       coLocated,
       newExposure.has(`${speaker}\u0000${w}`),                // true / false
-      '',                                                       // 상태 스냅샷 미수집
+      '', '', '', '',                                           // 상태·구역·일차·시각 미수집
+      newExposure.get(`${speaker}\u0000${w}`) ?? '',
     ]));
   }
   return lines.join('\r\n') + '\r\n';

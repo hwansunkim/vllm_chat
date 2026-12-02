@@ -1288,6 +1288,17 @@ wave의 시작·끝 경과분·시각(fixed 모드·시간이 안 흐른 wave도
 | `traveling` | zone 경계 이동 중(엔진은 동행 외 접촉시키지 않음) |
 | `travel_group` | 이동 중일 때 함께 이동하는 사람 전원(자신 포함, `\|` 구분 이름순). bring_along 동행은 서로 접촉한다 |
 
+**끝의 다섯 컬럼(2026-12-02, 두 형식 공통 — 접촉·일상·수면·외부활동 모니터링)** — 모든 행에 붙는다(명단 형식 20컬럼,
+구형식 17컬럼). 엔진 `wave_roster` 이벤트에 `zone`(에이전트별)·`agent_status_during`(에이전트별)·`start_day`·
+`start_clock`이 실린다.
+
+| 컬럼 | 의미 |
+|---|---|
+| `agent_status_id` | **그 wave 동안 적용된** 상태 ID(턴 후 상태 = 엔진 `agent_status_during`). 상태 시계는 턴에서 들어간 순간(wave 시작 시각)부터 돌기 때문에 이번 wave 에 잠든 사람은 이 wave 부터 `sleep`이다. `elapsed_minutes_end − elapsed_minutes_start`로 가중하면 **wave 경계 기준** 상태별 점유 시간(수면·외부 업무 등)이다. 가변 시간 모드는 상태가 끝나는 시각에 맞춰 시간을 건너뛰므로 타이머와 같고, 고정 시간 모드에서는 상태가 wave 경계에서만 정리되므로 wave보다 짧은 상태도 wave 전체에 붙는다(30분 wave에서 시작한 10분 수면 → 30분). 상태 없음 = `none`. 수집하지 않은 기록(12-02 이전 run·구형식 행)은 빈칸 — 12-01 run 의 wave 시작 스냅샷(`agent_status_id` 이벤트 키)은 뜻이 달라 쓰지 않는다. ⚠ 이동을 시작한 wave 는 `traveling`인데 `location`·`traveling` 컬럼은 출발지·false(접촉은 wave 시작 위치 기준, 결정 2026-10-06) |
+| `zone` | `location`의 구역 이름. 구역 없는 장소는 빈칸(v16 지도에서는 집 밖 장소) |
+| `day`, `clock` | wave 시작의 일차(시작일 = 1)와 `HH:MM` — `wave_start_time` 문장의 기계용 판 |
+| `exposure_cause` | `new_exposure=true`의 원인: `event`(시나리오 이벤트 — 최초 감염자 시드) / `transmission`(접촉 전파). 아니면 빈칸 |
+
 명단 wave의 `co_located_with`는 **엔진 접촉 그룹과 정확히 같다**(`roster_contact_groups` /
 `rosterContactGroups` — `_compute_contact_groups`와 같은 규칙: 이동 중이면 `travel_group`끼리만, 외부 공간
 제외, 위치 없는 floater는 모든 장소 그룹에(장소 그룹이 없으면 floater끼리)). 그래서 발화자끼리만의 동석이

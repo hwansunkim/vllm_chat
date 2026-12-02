@@ -24,8 +24,21 @@
 명단 없는 wave 는 구형식 행으로 둔다. 이때 ``acted`` 는 true, 이동 관련 두 열은 빈칸이다.
 중지된 run(또는 실행 중 내보내기)의 마지막 wave 도 판정 전에 멈추면 명단이 없어 같은 방식으로 출력한다.
 
-두 형식의 마지막 열 ``agent_status_id`` 는 wave 시작 시점의 활성 상태 ID다.
-상태가 없으면 ``none``, 상태 스냅샷을 수집하지 않은 행은 빈칸이다.
+## 끝의 다섯 열 (2026-12-02, 두 형식 공통 — 접촉·일상 모니터링용)
+
+- ``agent_status_id`` — **그 wave 동안 적용된** 활성 상태 ID(턴 후 상태, 엔진 ``agent_status_during``).
+  상태 시계는 턴에서 들어간 순간(wave 시작 시각)부터 돌기 때문에, 이번 wave 에 잠든 사람은 이 wave 부터
+  ``sleep`` 이다. ``elapsed_minutes_end - elapsed_minutes_start`` 로 가중하면 **wave 경계 기준** 상태 점유 시간이다.
+  가변 시간 모드는 상태가 끝나는 시각에 맞춰 시간을 건너뛰므로 타이머와 같다. 고정 시간 모드에서는 상태가 wave
+  경계에서만 정리되므로 wave 보다 짧은 상태도 wave 전체에 붙는다(30분 wave 에서 시작한 10분 수면 → 30분).
+  상태가 없으면 ``none``. 이 값을 수집하지 않은 기록(2026-12-02 이전 run·구형식 행)은 빈칸이다 —
+  12-01~12-02 사이 run 의 wave 시작 스냅샷은 뜻이 달라 섞지 않는다.
+  ⚠ 이동을 시작한 wave 는 ``agent_status_id=traveling`` 인데 ``location``·``traveling`` 은 출발지·false 다
+  (접촉 판정은 wave 시작 위치 기준 — 결정 2026-10-06).
+- ``zone`` — ``location`` 의 구역 이름. 구역이 없는 장소는 빈칸(v16 지도에서는 집 밖 장소).
+- ``day``, ``clock`` — wave 시작의 일차(시작일 = 1)와 ``HH:MM``. ``wave_start_time`` 문장의 기계용 판.
+- ``exposure_cause`` — ``new_exposure=true`` 의 원인: ``event``(시나리오 이벤트 — 최초 감염자 시드) /
+  ``transmission``(접촉 전파). 새 감염이 아니면 빈칸.
 
 ## 구형식 (옛 run — 아래 설명은 이 형식 기준)
 
@@ -80,7 +93,7 @@ CSV_HEADER = (
 
 # 명단 형식(``wave_roster`` 이벤트가 있는 run)에서만 붙는 컬럼.
 ROSTER_EXTRA_HEADER = ("acted", "traveling", "travel_group")
-AGENT_STATUS_HEADER = ("agent_status_id",)
+TAIL_HEADER = ("agent_status_id", "zone", "day", "clock", "exposure_cause")
 
 # 이 이벤트의 ``data.end_time_str`` / ``end_elapsed_minutes`` 가 wave 종료의 1순위 출처다.
 _TIME_JUMP = "time_jump"
@@ -154,9 +167,10 @@ def _build_wave_end_elapsed_map(events: list[dict] | None) -> dict[int, int]:
     return out
 
 
-def _build_new_exposure_set(events: list[dict] | None) -> set[tuple[str, int]]:
-    """``infection_update`` 중 새 감염(cause ∈ event/transmission) → ``{(agent, wave)}``."""
-    out: set[tuple[str, int]] = set()
+def _build_new_exposure_set(events: list[dict] | None) -> dict[tuple[str, int], str]:
+    """``infection_update`` 중 새 감염(cause ∈ event/transmission) → ``{(agent, wave): cause}``.
+    ``in`` 검사는 집합처럼 쓰고(``new_exposure``), 값은 ``exposure_cause`` 열이다."""
+    out: dict[tuple[str, int], str] = {}
     for evt in (events or []):
         if not isinstance(evt, dict) or evt.get("event_type") != _INFECTION_UPDATE:
             continue
@@ -167,7 +181,7 @@ def _build_new_exposure_set(events: list[dict] | None) -> set[tuple[str, int]]:
         if not isinstance(agent, str) or not agent:
             continue
         wave = evt.get("wave")
-        out.add((agent, 0 if wave is None else wave))
+        out[(agent, 0 if wave is None else wave)] = data["cause"]
     return out
 
 
@@ -302,7 +316,7 @@ def render_location_csv(shared_log: list[dict] | None, events: list[dict] | None
         if who not in names:
             names.append(who)
 
-    lines = [_csv_row(CSV_HEADER + AGENT_STATUS_HEADER)]
+    lines = [_csv_row(CSV_HEADER + TAIL_HEADER)]
     for e in ordered:
         w = _wave(e)
         exterior = e.get("is_exterior")
@@ -329,7 +343,8 @@ def render_location_csv(shared_log: list[dict] | None, events: list[dict] | None
             wave_end_elapsed.get(w, ""),
             co_located,
             (speaker, w) in new_exposure,                             # true / false
-            "",                                                       # 상태 스냅샷 미수집
+            "", "", "", "",                                           # 상태·구역·일차·시각 미수집
+            new_exposure.get((speaker, w), ""),
         ]))
     return "\r\n".join(lines) + "\r\n"
 
@@ -375,7 +390,7 @@ def _legacy_rows(ordered: list[dict], wave_start, wave_end, wave_end_elapsed, ne
 def _render_with_roster(entries, roster, wave_start, wave_end, wave_end_elapsed, new_exposure) -> str:
     """명단 형식 — ``wave_roster`` 가 있는 wave 는 **활성 에이전트 전원 1행씩**(엔진 감염 스냅샷과
     같은 값), 없는 wave(같은 로그 안의 옛 run 등)는 발화 행(구형식)으로 둔다.
-    구형식 행은 ``acted=true`` 이고 이동 정보와 상태 ID가 빈칸이다."""
+    구형식 행은 ``acted=true`` 이고 이동 정보·상태 ID·구역·일차·시각이 빈칸이다."""
     def _wave(e: dict) -> int:
         w = e.get("wave")
         return 0 if w is None else w
@@ -383,19 +398,26 @@ def _render_with_roster(entries, roster, wave_start, wave_end, wave_end_elapsed,
     by_wave: dict[int, list[dict]] = {}
     for e in entries:
         by_wave.setdefault(_wave(e), []).append(e)
-    lines = [_csv_row(CSV_HEADER + ROSTER_EXTRA_HEADER + AGENT_STATUS_HEADER)]
+    lines = [_csv_row(CSV_HEADER + ROSTER_EXTRA_HEADER + TAIL_HEADER)]
+
+    def _legacy_tail(row: list) -> list:
+        # 구형식 행(명단 없는 wave·명단 밖 발화자, 기본 12열): acted=true, 이동 2열 빈칸,
+        # 끝 다섯 열은 원인만(row[3]=agent, row[0]=wave).
+        return row + [True, "", "", "", "", "", "", new_exposure.get((row[3], row[0]), "")]
     for w in sorted(set(by_wave) | set(roster)):
         spoken = by_wave.get(w, [])
         data = roster.get(w)
         if data is None:
             for row in _legacy_rows(spoken, wave_start, wave_end, wave_end_elapsed, new_exposure):
-                lines.append(_csv_row(row + [True, "", "", ""]))
+                lines.append(_csv_row(_legacy_tail(row)))
             continue
         agents = [a for a in data["agents"] if isinstance(a, dict)]
         groups = roster_contact_groups(agents)
         acted = {e.get("speaker") or "" for e in spoken}
         start_el, end_el = data.get("start_elapsed_minutes"), data.get("end_elapsed_minutes")
         start_str = data.get("start_time_str") if isinstance(data.get("start_time_str"), str) else ""
+        day = data.get("start_day") if _is_int(data.get("start_day")) else ""
+        clock = data.get("start_clock") if isinstance(data.get("start_clock"), str) else ""
         end_str = data.get("end_time_str") if isinstance(data.get("end_time_str"), str) else ""
         listed = set()
         for a in agents:
@@ -413,10 +435,12 @@ def _render_with_roster(entries, roster, wave_start, wave_end, wave_end_elapsed,
                 start_el if _is_int(start_el) else "", end_el if _is_int(end_el) else "",
                 _CO_LOCATED_SEP.join(others), (key, w) in new_exposure,
                 key in acted, traveling, _CO_LOCATED_SEP.join(sorted(str(m) for m in group)),
-                a.get("agent_status_id", ""),
+                a.get("agent_status_during", ""),                     # 12-02 이전 기록 → 빈칸
+                a.get("zone", ""), day, clock,
+                new_exposure.get((key, w), ""),
             ]))
         # 명단에 없는 발화자(엔진 불변식상 없어야 한다) — 버리지 않고 구형식 행으로 남긴다.
         stray = [e for e in spoken if (e.get("speaker") or "") not in listed]
         for row in _legacy_rows(stray, wave_start, wave_end, wave_end_elapsed, new_exposure):
-            lines.append(_csv_row(row + [True, "", "", ""]))
+            lines.append(_csv_row(_legacy_tail(row)))
     return "\r\n".join(lines) + "\r\n"
