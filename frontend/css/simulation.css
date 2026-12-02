@@ -643,6 +643,14 @@
   border: 1px solid #e2e8f0; border-radius: 5px; outline: none; color: #334155;
 }
 .sim-time-cat-label:focus { border-color: #6366f1; }
+#sim-state-cat-list .sim-time-cat-row { flex-wrap: wrap; }
+.sim-state-cat-id-wrap {
+  display: flex; align-items: center; gap: 4px;
+  font-size: 11px; color: #64748b;
+}
+.sim-state-cat-id { width: 8rem; }
+.sim-state-cat-id:read-only { background: #f1f5f9; }
+.sim-state-cat-name { min-width: 10rem; }
 .sim-time-cat-min, .sim-time-cat-max {
   width: 58px; font-size: 12px; padding: 5px 6px; text-align: right;
   border: 1px solid #e2e8f0; border-radius: 5px; outline: none; flex-shrink: 0;

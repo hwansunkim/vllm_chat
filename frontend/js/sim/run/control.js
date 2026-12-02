@@ -34,7 +34,7 @@ export function setStatus(status) {
 }
 
 export async function startSimulation() {
-  readConfigFromUI();
+  if (!readConfigFromUI()) return;
 
   if (!sim.start_agent) { alert('시작 에이전트를 선택하세요.'); return; }
   if (!sim.agents.length) { alert('에이전트를 하나 이상 추가하세요.'); return; }
@@ -109,7 +109,7 @@ export async function stopSimulation() {
 }
 
 export async function continueSimulation() {
-  readConfigFromUI();
+  readConfigFromUI({ includeStateCategories: false });
   if (!sim.start_agent) { alert('시작 에이전트를 선택하세요.'); return; }
   if (!sim.agents.find(a => a.name === sim.start_agent)) {
     alert(`시작 에이전트 '${sim.start_agent}'가 에이전트 목록에 없습니다.`); return;

@@ -14500,6 +14500,8 @@ class RosterCsvParityTests(unittest.TestCase):
         rows1 = {r["agent"]: r for r in obs.rows[1]}
         self.assertEqual((rows1["m"]["traveling"], rows1["m"]["travel_group"], rows1["m"]["co_located_with"]),
                          ("true", "m|z", "z"))
+        self.assertEqual(rows1["m"]["agent_status_id"], "traveling")
+        self.assertEqual(next(r for r in obs.rows[0] if r["agent"] == "z")["agent_status_id"], "sleep")
         self.assertEqual(rows1["z"]["co_located_with"], "m")
         self.assertEqual(rows1["c"]["co_located_with"], "")            # 목적지 사람은 아직 접촉 아님
         self.assertEqual(engine, {"m": 60, "c": 180})
@@ -14722,8 +14724,10 @@ class RosterCsvParityTests(unittest.TestCase):
              "infection_status": "S", "elapsed_minutes": 120},   # 명단에 없는 발화자(방어 경로)
         ]
         agents1 = [
-            {"agent": "a", "location": "거실", "is_exterior": False, "status": "I", "traveling": False},
-            {"agent": "b", "location": "거실", "is_exterior": False, "status": "E", "traveling": False},
+            {"agent": "a", "location": "거실", "is_exterior": False, "status": "I", "traveling": False,
+             "agent_status_id": "none"},
+            {"agent": "b", "location": "거실", "is_exterior": False, "status": "E", "traveling": False,
+             "agent_status_id": "online_class"},
             {"agent": "f", "location": "", "is_exterior": False, "status": "S", "traveling": False},
             {"agent": "m", "location": "진료실", "is_exterior": False, "status": "S", "traveling": True,
              "travel_group": ["z", "m"]},
@@ -14766,8 +14770,12 @@ class RosterCsvParityTests(unittest.TestCase):
         self.assertEqual(js_legacy, legacy_only)
         rows = _csv_rows(py)
         by = {(r[0], r[3]): dict(zip(rows[0], r)) for r in rows[1:]}
-        self.assertEqual(rows[0][-3:], ["acted", "traveling", "travel_group"])
-        self.assertEqual(len(_csv_rows(legacy_only)[0]), 12)            # 명단이 없으면 예전 출력 그대로
+        self.assertEqual(rows[0][-4:], ["acted", "traveling", "travel_group", "agent_status_id"])
+        self.assertEqual(len(_csv_rows(legacy_only)[0]), 13)
+        self.assertEqual(by[("0", "b")]["agent_status_id"], "")
+        self.assertEqual(by[("1", "a")]["agent_status_id"], "none")
+        self.assertEqual(by[("1", "b")]["agent_status_id"], "online_class")
+        self.assertEqual(by[("1", "f")]["agent_status_id"], "")
         self.assertEqual(by[("0", "b")]["acted"], "true")               # 구형식 wave 행
         self.assertEqual(by[("0", "b")]["traveling"], "")
         self.assertEqual(by[("1", "a")]["co_located_with"], "b|f")      # floater f 는 장소 그룹에
@@ -15108,16 +15116,16 @@ class LocationCsvTests(unittest.TestCase):
                                    "agent", "location", "is_exterior",
                                    "infection_status", "is_infectious",
                                    "elapsed_minutes_start", "elapsed_minutes_end",
-                                   "co_located_with", "new_exposure"])
+                                   "co_located_with", "new_exposure", "agent_status_id"])
         self.assertEqual(len(rows), 4)                      # 헤더 + 발화 3개 (배경 제외)
         # 기존 6개 컬럼은 그대로(회귀) — 감염·경과분 필드가 없는 로그라 새 컬럼은 빈 값/false.
         self.assertEqual(rows[1], ["0", "월 09:00", "월 09:30", "a", "안방", "false",
-                                   "", "", "", "", "", "false"])
+                                   "", "", "", "", "", "false", ""])
         self.assertEqual(rows[2], ["0", "월 09:00", "월 09:30", "b", "부엌", "false",
-                                   "", "", "", "", "", "false"])
+                                   "", "", "", "", "", "false", ""])
         # 마지막 wave 는 time_jump 가 없으면 종료 시각을 알 수 없다 → 빈칸
         self.assertEqual(rows[3], ["1", "월 09:30", "", "a", "현관", "true",
-                                   "", "", "", "", "", "false"])
+                                   "", "", "", "", "", "false", ""])
 
     def test_crlf_line_endings_including_the_last_line(self):
         text = self._render()
@@ -15176,8 +15184,8 @@ class LocationCsvTests(unittest.TestCase):
             {"speaker": "b", "wave": 0, "location": None, "is_exterior": None,
              "time_str": None},
         ]))
-        self.assertEqual(rows[1], ["0", "", "", "a", "", "", "", "", "", "", "", "false"])
-        self.assertEqual(rows[2], ["0", "", "", "b", "", "", "", "", "", "", "", "false"])
+        self.assertEqual(rows[1], ["0", "", "", "a", "", "", "", "", "", "", "", "false", ""])
+        self.assertEqual(rows[2], ["0", "", "", "b", "", "", "", "", "", "", "", "false", ""])
 
     def test_missing_wave_defaults_to_zero(self):
         rows = _csv_rows(self._render(log=[{"speaker": "a"}]))
@@ -15214,7 +15222,7 @@ class LocationCsvTests(unittest.TestCase):
         from ABM.export.csv import render_location_csv
         header = ("wave,wave_start_time,wave_end_time,agent,location,is_exterior,"
                   "infection_status,is_infectious,elapsed_minutes_start,elapsed_minutes_end,"
-                  "co_located_with,new_exposure\r\n")
+                  "co_located_with,new_exposure,agent_status_id\r\n")
         self.assertEqual(render_location_csv([], []), header)
         self.assertEqual(render_location_csv(None), header)
 
@@ -15230,7 +15238,8 @@ class LocationCsvTests(unittest.TestCase):
         # 명단 형식(엔진 wave_roster) — wave 마다 활성 에이전트 전원 1행, 턴을 받은 행은 acted=true.
         rosters = [e for e in result.events if e["event_type"] == "wave_roster"]
         self.assertEqual(len(rows) - 1, sum(len(e["data"]["agents"]) for e in rosters))
-        self.assertEqual(rows[0][-3:], ["acted", "traveling", "travel_group"])
+        self.assertEqual(rows[0][-4:], ["acted", "traveling", "travel_group", "agent_status_id"])
+        self.assertEqual({r[-1] for r in rows[1:]}, {"none"})
         self.assertEqual(sum(r[12] == "true" for r in rows[1:]), len(turns))
         self.assertEqual(len(turns), 5)
         # 엔진이 실어준 위치 컬럼이 실제로 채워진다. `location` 은 그 wave 의 이동이

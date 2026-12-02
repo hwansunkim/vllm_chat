@@ -20,11 +20,12 @@
 있는 wave 는 **활성 에이전트 전원 1행씩**(명단 순서 = 이름순) 쓴다. 컬럼 3개 추가: ``acted``(그 wave 에 턴 로그가
 있나), ``traveling``, ``travel_group``(이동 중일 때만, ``|`` 구분 이름순). ``co_located_with`` 는
 ``roster_contact_groups`` — 엔진 ``_compute_contact_groups`` 와 같은 규칙의 접촉 그룹 — 에서 자신을 뺀 전원이다.
-시각·경과분은 이벤트 값(fixed 모드·시간 없는 wave 도 끝이 있다). ``wave_roster`` 가 하나도 없으면 아래 구형식
-출력과 바이트 단위로 같고, 섞여 있으면(옛 run 을 /continue) 명단 없는 wave 는 구형식 행(``acted=true``, 뒤 두
-칸 빈 값)으로 둔다 — β 재계산 도구가 이 빈 값으로 형식을 구분한다. 중지된 run(또는 실행 중 내보내기)의
-마지막 wave 는 턴 일부만 돌고 판정 전에 멈춰 명단이 없으므로 같은 구형식 행으로 나온다 — 별도 표식은 두지 않고
-(바이트 패리티·구형식 유지), 도구가 "마지막 명단 wave 뒤의 구형식 wave = 판정되지 않은 wave"로 빼서 계산한다.
+시각·경과분은 이벤트 값(fixed 모드·시간 없는 wave 도 끝이 있다). 명단 형식과 구형식이 섞여 있으면
+명단 없는 wave 는 구형식 행으로 둔다. 이때 ``acted`` 는 true, 이동 관련 두 열은 빈칸이다.
+중지된 run(또는 실행 중 내보내기)의 마지막 wave 도 판정 전에 멈추면 명단이 없어 같은 방식으로 출력한다.
+
+두 형식의 마지막 열 ``agent_status_id`` 는 wave 시작 시점의 활성 상태 ID다.
+상태가 없으면 ``none``, 상태 스냅샷을 수집하지 않은 행은 빈칸이다.
 
 ## 구형식 (옛 run — 아래 설명은 이 형식 기준)
 
@@ -79,6 +80,7 @@ CSV_HEADER = (
 
 # 명단 형식(``wave_roster`` 이벤트가 있는 run)에서만 붙는 컬럼.
 ROSTER_EXTRA_HEADER = ("acted", "traveling", "travel_group")
+AGENT_STATUS_HEADER = ("agent_status_id",)
 
 # 이 이벤트의 ``data.end_time_str`` / ``end_elapsed_minutes`` 가 wave 종료의 1순위 출처다.
 _TIME_JUMP = "time_jump"
@@ -300,7 +302,7 @@ def render_location_csv(shared_log: list[dict] | None, events: list[dict] | None
         if who not in names:
             names.append(who)
 
-    lines = [_csv_row(CSV_HEADER)]
+    lines = [_csv_row(CSV_HEADER + AGENT_STATUS_HEADER)]
     for e in ordered:
         w = _wave(e)
         exterior = e.get("is_exterior")
@@ -327,6 +329,7 @@ def render_location_csv(shared_log: list[dict] | None, events: list[dict] | None
             wave_end_elapsed.get(w, ""),
             co_located,
             (speaker, w) in new_exposure,                             # true / false
+            "",                                                       # 상태 스냅샷 미수집
         ]))
     return "\r\n".join(lines) + "\r\n"
 
@@ -371,9 +374,8 @@ def _legacy_rows(ordered: list[dict], wave_start, wave_end, wave_end_elapsed, ne
 
 def _render_with_roster(entries, roster, wave_start, wave_end, wave_end_elapsed, new_exposure) -> str:
     """명단 형식 — ``wave_roster`` 가 있는 wave 는 **활성 에이전트 전원 1행씩**(엔진 감염 스냅샷과
-    같은 값), 없는 wave(같은 로그 안의 옛 run 등)는 발화 행(구형식)으로 둔다. 컬럼은 기존 12개 +
-    ``acted``·``traveling``·``travel_group``. 구형식 행은 ``acted=true`` 이고 뒤 두 칸이 빈 값이다
-    (그래서 β 재계산 도구가 wave 별로 형식을 구분한다)."""
+    같은 값), 없는 wave(같은 로그 안의 옛 run 등)는 발화 행(구형식)으로 둔다.
+    구형식 행은 ``acted=true`` 이고 이동 정보와 상태 ID가 빈칸이다."""
     def _wave(e: dict) -> int:
         w = e.get("wave")
         return 0 if w is None else w
@@ -381,13 +383,13 @@ def _render_with_roster(entries, roster, wave_start, wave_end, wave_end_elapsed,
     by_wave: dict[int, list[dict]] = {}
     for e in entries:
         by_wave.setdefault(_wave(e), []).append(e)
-    lines = [_csv_row(CSV_HEADER + ROSTER_EXTRA_HEADER)]
+    lines = [_csv_row(CSV_HEADER + ROSTER_EXTRA_HEADER + AGENT_STATUS_HEADER)]
     for w in sorted(set(by_wave) | set(roster)):
         spoken = by_wave.get(w, [])
         data = roster.get(w)
         if data is None:
             for row in _legacy_rows(spoken, wave_start, wave_end, wave_end_elapsed, new_exposure):
-                lines.append(_csv_row(row + [True, "", ""]))
+                lines.append(_csv_row(row + [True, "", "", ""]))
             continue
         agents = [a for a in data["agents"] if isinstance(a, dict)]
         groups = roster_contact_groups(agents)
@@ -411,9 +413,10 @@ def _render_with_roster(entries, roster, wave_start, wave_end, wave_end_elapsed,
                 start_el if _is_int(start_el) else "", end_el if _is_int(end_el) else "",
                 _CO_LOCATED_SEP.join(others), (key, w) in new_exposure,
                 key in acted, traveling, _CO_LOCATED_SEP.join(sorted(str(m) for m in group)),
+                a.get("agent_status_id", ""),
             ]))
         # 명단에 없는 발화자(엔진 불변식상 없어야 한다) — 버리지 않고 구형식 행으로 남긴다.
         stray = [e for e in spoken if (e.get("speaker") or "") not in listed]
         for row in _legacy_rows(stray, wave_start, wave_end, wave_end_elapsed, new_exposure):
-            lines.append(_csv_row(row + [True, "", ""]))
+            lines.append(_csv_row(row + [True, "", "", ""]))
     return "\r\n".join(lines) + "\r\n"

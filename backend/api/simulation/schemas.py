@@ -177,8 +177,8 @@ class TimeCategory(BaseModel):
 
 
 # 에이전트가 스스로 선택하는 상태(수면·개인 용무 등) 카테고리. 시간 범위 구조는
-# TimeCategory와 같아(id/label/min_minutes/max_minutes, id는 화면에 안 보이는 순수
-# 내부 키) 그대로 상속하지만, 쓰이는 목적이 다르므로(시간 판정 vs 발화 억제) 이름을
+# TimeCategory와 같아(id/label/min_minutes/max_minutes) 그대로 상속하지만,
+# 쓰이는 목적이 다르므로(시간 판정 vs 발화 억제) 이름을
 # 분리해 계약・설정 코드가 각자의 개념으로 읽히게 한다. 별칭이 아니라 서브클래스인
 # 이유는 아래 completion_style — 상태에만 있는 개념이라 시간 분류 쪽에 얹을 수 없다.
 # `_max_not_below_min` validator는 상속으로 그대로 동작한다.
