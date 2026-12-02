@@ -18449,8 +18449,20 @@ class CommunicationChannelTests(unittest.TestCase):
             self.assertIn('거실 [문 너머 — 말 걸기: target "b"]', text)
             self.assertNotIn('target "c"', text)                      # 누나방은 안 붙음
             self.assertIn("문 너머로 말이 닿습니다", text)
+            self.assertIn('혼자라 target "all"로 한 말은 문 너머 사람에게도 들립니다', text)
+            self.assertIn("content 에 말로 알리세요", text)
             off, _ = self._sim(tmp, {"a": [{}], "b": [{}]}, {"a": "안방", "b": "거실"}, doors=False)
             self.assertNotIn("문 너머", off._assemble_agent_prompt("a", 0)["situation_text"])
+
+    def test_situation_all_hint_follows_engine_same_room_rule(self):
+        # 같은 자리에 사람이 있으면 "all은 이 자리에만" 안내 — 엔진 전달(_resolve_door_targets)과 같은 판정.
+        with tempfile.TemporaryDirectory() as tmp:
+            sim, _ = self._sim(tmp, {"a": [{}], "b": [{}], "c": [{}]}, {"a": "거실", "b": "거실", "c": "안방"})
+            text = sim._assemble_agent_prompt("a", 0)["situation_text"]
+            self.assertIn('target "all"로 한 말은 이 자리에만 들립니다', text)
+            self.assertNotIn("문 너머 사람에게도 들립니다", text)
+            self.assertNotIn("c", sim._resolve_door_targets(["all"], "a", set()))
+            self.assertIn("c", sim._resolve_door_targets(["c"], "a", set()))
 
     # ── 계약 ─────────────────────────────────────────────────────────────────
 
@@ -18468,6 +18480,8 @@ class CommunicationChannelTests(unittest.TestCase):
             self.assertNotIn(token, off.contract)
         on = preview_engine_contract(ContractPreviewRequest(**base, talk_through_doors=True, phone_messages=True))
         self.assertIn("문 너머로 말을 걸 수 있고", on.world_contract)
+        self.assertIn('혼자 있을 때만 문 너머 사람에게도 들립니다', on.world_contract)
+        self.assertIn("상대가 알아야 할 일은 말로 알려야 합니다", on.world_contract)
         self.assertIn("[휴대폰 메시지]", on.world_contract)
         self.assertIn('"phone_message": null,', on.output_contract)
         self.assertEqual(on.warnings, [])
