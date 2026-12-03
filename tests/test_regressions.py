@@ -18486,7 +18486,8 @@ class CommunicationChannelTests(unittest.TestCase):
             self.assertIn('거실 [문 너머 — 말 걸기: target "b"]', text)
             self.assertNotIn('target "c"', text)                      # 누나방은 안 붙음
             self.assertIn("문 너머로 말이 닿습니다", text)
-            self.assertIn('혼자라 target "all"로 한 말은 문 너머 사람에게도 들립니다', text)
+            self.assertIn('혼자라 target "all"로 외치면 문 너머까지 들릴 수 있습니다', text)
+            self.assertIn("특정인에게 할 말이면 그 ID를 target 에 넣으세요", text)
             self.assertIn("content 에 말로 알리세요", text)
             off, _ = self._sim(tmp, {"a": [{}], "b": [{}]}, {"a": "안방", "b": "거실"}, doors=False)
             self.assertNotIn("문 너머", off._assemble_agent_prompt("a", 0)["situation_text"])
@@ -18497,9 +18498,25 @@ class CommunicationChannelTests(unittest.TestCase):
             sim, _ = self._sim(tmp, {"a": [{}], "b": [{}], "c": [{}]}, {"a": "거실", "b": "거실", "c": "안방"})
             text = sim._assemble_agent_prompt("a", 0)["situation_text"]
             self.assertIn('target "all"로 한 말은 이 자리에만 들립니다', text)
-            self.assertNotIn("문 너머 사람에게도 들립니다", text)
+            self.assertNotIn("문 너머까지 들릴 수 있습니다", text)
             self.assertNotIn("c", sim._resolve_door_targets(["all"], "a", set()))
             self.assertIn("c", sim._resolve_door_targets(["c"], "a", set()))
+
+    def test_alone_all_hint_does_not_promise_delivery_to_sleeping_neighbor(self):
+        # 혼자여도 문 너머 사람이 자면 `all`은 닿지 않는다 — 안내는 "들릴 수 있다"로만 말하고(상대 상태는 알리지
+        # 않는다) ID 지목을 권하며, ID로 지목하면 전달된다. Codex 2026-12-03 P2.
+        with tempfile.TemporaryDirectory() as tmp:
+            sim, _ = self._sim(tmp, {"a": [{}], "b": [{}]}, {"a": "거실", "b": "안방"})
+            awake = sim._assemble_agent_prompt("a", 0)["situation_text"]
+            sim._agent_status["b"] = {"state": "sleep", "until_elapsed": 999}
+            text = sim._assemble_agent_prompt("a", 0)["situation_text"]
+            self.assertIn('혼자라 target "all"로 외치면 문 너머까지 들릴 수 있습니다', text)
+            self.assertIn("특정인에게 할 말이면 그 ID를 target 에 넣으세요", text)
+            self.assertNotIn("문 너머 사람에게도 들립니다", text)
+            hint = lambda s: [l for l in s.splitlines() if l.startswith("※")]
+            self.assertEqual(hint(awake), hint(text))                 # 상대가 자든 깨어 있든 안내는 같다
+            self.assertEqual(sim._resolve_door_targets(["all"], "a", set()), [])
+            self.assertEqual(sim._resolve_door_targets(["b"], "a", set()), ["b"])
 
     # ── 계약 ─────────────────────────────────────────────────────────────────
 
@@ -18517,7 +18534,8 @@ class CommunicationChannelTests(unittest.TestCase):
             self.assertNotIn(token, off.contract)
         on = preview_engine_contract(ContractPreviewRequest(**base, talk_through_doors=True, phone_messages=True))
         self.assertIn("문 너머로 말을 걸 수 있고", on.world_contract)
-        self.assertIn('혼자 있을 때만 문 너머 사람에게도 들립니다', on.world_contract)
+        self.assertIn('혼자일 때는 문 너머까지 들릴 수 있습니다', on.world_contract)
+        self.assertIn("이름을 불러 특정인에게 하는 말이면 그 ID를 target 에", on.world_contract)
         self.assertIn("상대가 알아야 할 일은 말로 알려야 합니다", on.world_contract)
         self.assertIn("[휴대폰 메시지]", on.world_contract)
         self.assertIn('"phone_message": null,', on.output_contract)
