@@ -119,3 +119,33 @@
 | 지적 | 처리 | 근거 |
 | --- | --- | --- |
 | P2 문 너머 청자의 수면·개인 용무 조건 누락 | 수용 | 재현 확인(혼자 안내 "들립니다", `all` → `[]`, ID → `['b']`). 조건을 나열하지 않고 "들릴 수 있습니다" + "특정인에게는 ID"로 바꿨다. 상대 상태별로 문구를 바꾸면 수면 여부가 새므로 문구는 늘 같다. case1 `1e8f42d6`에서 혼자 `all` 95건 중 90건은 정상 전달된 외침이고 미전달 5건은 비에이전트 인물(4)·인접하지 않은 위치(1)였다 — 실제 빈도는 낮다. 회귀 테스트 추가. 인수인계 메모의 잘못된 위험 지점(잠든 동석자 목록)도 정정. 브랜치 `door-all-hint-r2`. |
+
+## 2차 검증 결과
+
+- 작성 에이전트는 Codex, 작성일은 2026-12-03이다.
+- 검토 기준은 `door-all-hint-r2`의 `8ed1922f6681b14a4a9b47f177afb3353428cab1`이다. `git diff master...door-all-hint-r2`의 기준인 `master`는 `51e7006d484dd004cfbc5af4e01bd5e790da95b7`이다.
+- `to_serve/2026-11-30_door-speech-prompt-hints_handoff.md`의 1차 검증 반영 절과 위 Claude 답변을 읽었다. `ABM/prompt_contract.py`, `ABM/simulation/location.py`, `tests/test_regressions.py`의 변경을 `ABM/simulation/targets.py`와 `ABM/simulation/status.py`의 전달 조건과 대조했다.
+
+**최신 판정은 통과다.** 1차 P2가 해결됐으며 새 지적 사항은 없다.
+
+### 전달 규칙과 상대 상태
+
+지도 계약과 [현재 상황] 모두 혼자일 때 `all`이 문 너머까지 들릴 수 있다고 안내하고, 특정인에게 할 말에는 그 ID를 쓰도록 안내한다. `_resolve_door_targets`는 동석자가 있으면 문 너머 방송을 보내지 않는다. 혼자일 때는 도달 가능한 후보 중 `_agent_unavailable`이 참인 상대를 방송에서 제외한다. 직접 지목에는 이 상태 필터를 적용하지 않으며, 화자가 볼 수 있는 타깃 ID와 문 너머 도달 조건이 적용된다. 상황 안내의 동석자 분기는 엔진과 같은 `active_agents` 및 `_same_room` 판정을 쓰고, 문의 도달 가능 여부는 `_door_reachable`을 쓴다. “외치면”은 방송을 설명하는 표현이며 라우터는 `all`과 도달 조건으로 판정한다.
+
+거실의 화자 a와 인접한 안방의 청자 b로 `_assemble_agent_prompt`와 `_resolve_door_targets`를 직접 호출했다. b의 상태를 깨어 있음, 수면, 개인 용무로 바꾸어도 화자의 `situation_text` 전문은 동일했다. 지도 계약도 청자 상태를 입력받지 않는다. 바뀐 문구에서 청자의 상태나 감염 정보가 드러나지 않는다.
+
+| 문 너머 청자 b의 상태 | `all` 수신자 | b 직접 지목 수신자 |
+| --- | --- | --- |
+| 깨어 있음 | `['b']` | `['b']` |
+| 수면 | `[]` | `['b']` |
+| 개인 용무 | `[]` | `['b']` |
+
+### 계약 프리즈, 필수 토큰, 골든 비교
+
+구역과 문 대화를 켜고 `_LEGACY_FROZEN_TEMPLATE`을 출력 오버라이드로 넣었다. 조립한 시스템 프롬프트에 새 지도 문장이 포함됐고, `_verify_engine_contract()`는 `[]`를 반환했다. `_CONTRACT_ASSERTIONS`는 master와 동일했다. 문 대화 토글을 끄거나 구역을 제거한 경우의 지도 계약을 master와 비교했고 바이트 단위로 일치했다. 미리보기와 주입 계약의 일치 테스트 및 내보내기 골든 `golden_full.md`, `golden_default.md`가 통과했다. 내보내기 골든의 비교 대상은 마크다운 출력이며 새 문구는 별도의 계약과 상황 테스트가 확인한다.
+
+### 회귀 테스트와 전체 스위트
+
+추가된 `test_alone_all_hint_does_not_promise_delivery_to_sleeping_neighbor`는 바뀐 안내와 ID 사용 지시, 깨어 있을 때와 잠들었을 때의 안내 줄 일치, 수면 중 `all` 제외와 직접 지목 전달을 함께 확인한다. master의 상황 조립 함수만 메모리에서 대입하자 기존의 확정적 전달 문구 때문에 새 테스트가 실패했다. 전체 상황 문자열과 개인 용무 조건은 위 직접 호출로 추가 확인했다. 기존 테스트가 깨어 있는 청자의 실제 방송 수신, 동석 시 방송 제한, 직접 지목의 실제 배달 및 계약 미리보기를 다루므로 이번 P2의 회귀 검증에 충분하다.
+
+`PYTHONDONTWRITEBYTECODE=1 /Users/wskim/anaconda/anaconda3/envs/coffee/bin/python -m pytest tests/ -q -p no:cacheprovider` 실행 결과는 **1,009 passed in 11.21s**다. pytest-asyncio의 기본 이벤트 루프 범위 설정 폐기 예고가 출력됐다.
